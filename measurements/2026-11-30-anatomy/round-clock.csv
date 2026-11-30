@@ -1,0 +1,5 @@
+phase,class,kind,rb_rounds,rb_device_ms,rb_cpu_wait_ms,rb_computed_ms,ms_round_device,ms_round_wait,ms_round_computed,ms_round_wall,ms_round_host_gap,engine_line
+A,agentic,warm,820,15464.0,1069.9,14394.1,18.859,1.305,17.554,16.074,-2.784,"""replay bench: 820 rounds, 15464.0 ms device time, 1069.9 ms CPU waits, 14394.1 ms less waits (17.554 ms a round); residency not frozen"""
+A,agentic,measured,321,4828.5,263.8,4564.7,15.042,0.822,14.22,15.017,-0.025,"""replay bench: 321 rounds, 4828.5 ms device time, 263.8 ms CPU waits, 4564.7 ms less waits (14.22 ms a round); residency not frozen"""
+A,short,warm,533,6917.4,349.7,6567.7,12.978,0.656,12.322,12.963,-0.016,"""replay bench: 533 rounds, 6917.4 ms device time, 349.7 ms CPU waits, 6567.7 ms less waits (12.322 ms a round); residency not frozen"""
+A,short,measured,419,5808.5,439.0,5369.5,13.863,1.048,12.815,13.847,-0.016,"""replay bench: 419 rounds, 5808.5 ms device time, 439.0 ms CPU waits, 5369.5 ms less waits (12.815 ms a round); residency not frozen"""

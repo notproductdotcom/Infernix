@@ -1,0 +1,16 @@
+# anatomy/compose.anatomy.yaml - phases A and A': pass the replay-bench switch through.
+#
+#   docker compose -f compose.yaml -f tuning/x3d/anatomy/compose.anatomy.yaml up -d --force-recreate infernix
+#
+# compose.yaml declares only the two placement/warming switches, so without this file
+# INFERNIX_TMP_REPLAY_BENCH would stop at the host shell and never reach the engine. An empty value
+# is the engine's "not set" (core/temporary_switches.cpp), so phase A' starts with the same file and
+# the same command line as phase A, and the only difference between the two arms is the value here.
+#
+# Nothing else is overridden: same image, same command, same mounts, same limits.
+name: infernix
+
+services:
+  infernix:
+    environment:
+      INFERNIX_TMP_REPLAY_BENCH: ${INFERNIX_TMP_REPLAY_BENCH:-}

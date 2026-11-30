@@ -1,0 +1,1 @@
+2026-11-30 21:41:53.401  INFO  engine ready | Swift-1.5-Qwen3.8-Flash-Next-NVFP4-Dense8-Infernix | total 14.0s | GPU weights 6.12 GiB

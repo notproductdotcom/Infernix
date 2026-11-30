@@ -1,0 +1,2 @@
+2026-11-30 21:39:54.592  INFO  engine ready | Swift-1.5-Qwen3.8-Flash-Next-NVFP4-Dense8-Infernix | total 14.2s | GPU weights 6.12 GiB
+2026-11-30 21:39:54.592  INFO  temporary switches | INFERNIX_TMP_REPLAY_BENCH=1099511627776

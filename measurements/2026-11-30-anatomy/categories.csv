@@ -1,0 +1,37 @@
+class,category,label,median_ms_per_round,p90_ms_per_round,sum_share_of_round_pct,exclusive_ms_per_round,exclusive_share_pct,toks_gain_pct_if_removed
+agentic,expert_staging,"expert staging (RAM -> VRAM, GPU copy)",3.292,12.818,38.36,0.846,17.13,20.67
+agentic,expert_compute,"routed experts, VRAM hits (gate/up, down, encode)",4.781,6.042,34.61,0.944,7.39,7.98
+agentic,dense_projection,"dense projections (Q8/BF16 GEMV, GDN+QSA input/output)",2.636,3.128,19.51,1.624,11.44,12.92
+agentic,landing_htod,landings host -> device (copy engine),1.696,5.346,16.69,0.589,3.63,3.77
+agentic,hyper_connection,hyper-connection mixers,1.708,1.94,12.38,0.9,6.32,6.75
+agentic,cpu_wait,cpu_wait_kernel (GPU waiting for CPU-served experts),0.784,1.394,7.77,0.626,6.52,6.97
+agentic,attention,"attention (QSA scores, select, sparse attention)",0.937,1.083,6.75,0.574,4.08,4.25
+agentic,dflash_proposal,DFlash2 proposal graph,0.61,0.626,4.41,0.502,2.92,3.01
+agentic,shared_expert_mlp,shared expert (dense MLP),0.526,0.666,3.91,0.006,0.04,0.04
+agentic,lm_head,LM head,0.404,0.502,3.1,0.404,3.1,3.2
+agentic,moe_router,MoE router and dispatch,0.367,0.419,2.64,0.009,0.07,0.07
+agentic,evict_dtoh,evictions device -> host (copy engine),0.011,1.199,2.4,0.006,1.37,1.39
+agentic,gdn,GDN recurrence and conv,0.227,0.283,1.65,0.183,1.32,1.34
+agentic,commit_context,commit context (accepted columns -> rings),0.098,0.117,0.67,0.096,0.66,0.66
+agentic,small_kernels,"small kernels (rmsnorm, top-k, lattice)",0.064,0.071,0.46,0.044,0.29,0.29
+agentic,sampling_accept,sampling and draft acceptance,0.016,0.018,0.1,0.016,0.1,0.1
+agentic,ple_ngram,PLE n-gram gate and embed,0.013,0.017,0.1,0.0,0.03,0.03
+agentic,other,other,0.0,0.0,0.0,0.0,0.0,0.0
+short,expert_staging,"expert staging (RAM -> VRAM, GPU copy)",5.91,12.03,44.02,2.002,19.2,23.76
+short,expert_compute,"routed experts, VRAM hits (gate/up, down, encode)",4.989,6.06,33.02,0.639,4.82,5.06
+short,landing_htod,landings host -> device (copy engine),2.745,6.111,19.66,0.618,3.78,3.93
+short,dense_projection,"dense projections (Q8/BF16 GEMV, GDN+QSA input/output)",2.518,3.021,17.66,1.502,9.95,11.05
+short,hyper_connection,hyper-connection mixers,1.677,1.921,11.4,0.838,5.53,5.85
+short,cpu_wait,cpu_wait_kernel (GPU waiting for CPU-served experts),0.895,1.92,8.46,0.76,7.03,7.56
+short,attention,"attention (QSA scores, select, sparse attention)",0.679,0.774,4.55,0.381,2.61,2.68
+short,dflash_proposal,DFlash2 proposal graph,0.611,0.626,4.11,0.409,2.7,2.77
+short,shared_expert_mlp,shared expert (dense MLP),0.523,0.668,3.57,0.003,0.03,0.03
+short,lm_head,LM head,0.404,0.502,2.88,0.404,2.88,2.97
+short,moe_router,MoE router and dispatch,0.393,0.437,2.66,0.009,0.08,0.08
+short,evict_dtoh,evictions device -> host (copy engine),0.055,1.135,2.44,0.007,1.36,1.38
+short,gdn,GDN recurrence and conv,0.227,0.283,1.51,0.173,1.16,1.17
+short,commit_context,commit context (accepted columns -> rings),0.096,0.106,0.6,0.093,0.59,0.59
+short,small_kernels,"small kernels (rmsnorm, top-k, lattice)",0.064,0.069,0.43,0.041,0.26,0.26
+short,other,other,0.0,0.0,0.29,0.0,0.29,0.29
+short,ple_ngram,PLE n-gram gate and embed,0.013,0.017,0.09,0.0,0.03,0.03
+short,sampling_accept,sampling and draft acceptance,0.014,0.017,0.08,0.014,0.08,0.08

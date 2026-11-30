@@ -1,0 +1,36 @@
+# anatomy/compose.profile.yaml - phase B: the same engine under Nsight Systems.
+#
+#   docker compose -f compose.yaml -f tuning/x3d/anatomy/compose.profile.yaml up -d --force-recreate infernix
+#
+# Two changes, and only two:
+#   * image `infernix:profile` = the production image + the nsys CLI (Dockerfile.profile here);
+#   * the command wrapped in `nsys launch`, which starts the engine in a *session*: nothing is
+#     collected until `docker exec infernix nsys start --session=anatomy -o /state/anatomy/<name>`
+#     and everything stops with `nsys stop`, so one report is written per measured request.
+#
+# The flags: `cuda` = API/kernel/memcpy activity, `nvtx` = the engine's own ranges, `osrt` = the
+# host's syscall/library calls (this is where the host time between rounds shows up).
+# `--cuda-graph-trace=node` records every node of a CUDA graph launch: this is what makes the
+# decode rounds measurable at all, and it slows graph launches, so the ABSOLUTE times are inflated
+# and only the PROPORTIONS are the result.
+# `--sample=none --cpuctxsw=none` keep CPU sampling and context-switch tracing off: that is why this
+# container needs no extra capabilities (no CAP_SYS_ADMIN, no perf_event_open, no --pid=host).
+#
+# `--sample` and `--cpuctxsw` are NOT here: `nsys launch` rejects them (deprecated since nsys
+# 2021.5, they are collection options) - anatomy.py passes them to `nsys start`, where they belong.
+# Verified on this machine with nsys 2026.3.2: launch + start + stop, with no extra capabilities.
+#
+# Same mounts, same mem_limit, same port, same profiles: the measurement is of the production
+# configuration, only observed. `$$` is compose's escape for a shell variable.
+#
+# One consequence of running under nsys: PID 1 is nsys, and nsys does NOT forward SIGTERM to the
+# engine (measured: `docker stop` ends in SIGKILL, exit 137). Stopping phase B therefore sends
+# SIGTERM to infernix-serve itself, so the engine still saves its caches on the way out.
+name: infernix
+
+services:
+  infernix:
+    image: infernix:profile
+    command: ["sh", "-c", "exec nsys launch --session-new=anatomy --trace=cuda,nvtx,osrt --cuda-graph-trace=node infernix-serve --config /config/$${I_MODEL}.toml $${I_ARGS}"]
+    environment:
+      INFERNIX_TMP_REPLAY_BENCH: ${INFERNIX_TMP_REPLAY_BENCH:-}
