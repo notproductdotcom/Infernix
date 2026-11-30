@@ -89,7 +89,7 @@ void ProgramImpl::dflash2_propose(std::span<const std::uint32_t> lanes, const st
         device_.flush();
         while_drafting();
     }
-    device_.synchronize();
+    wait_device();
     const auto* confidence = reinterpret_cast<const float*>(dflash_host(dflash_io_.confidence));
     for (std::int32_t b = 0; b < batch; ++b) {
         dflash_confident_[b] = K;

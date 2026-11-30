@@ -303,7 +303,7 @@ PendingBatch ProgramImpl::verify_paths(std::span<const SequenceHandle> sequences
     ops::increment_licensed_token_counts(licensed, counts, static_cast<const ops::SamplingConfig*>(configs_.p), s);
     CUDA_CHECK(cudaMemcpyAsync(host_words + io.licensed, tree_word(io.licensed), 4ULL * (io.words - io.licensed),
                                cudaMemcpyDeviceToHost, s));
-    device_.synchronize();
+    wait_device();
     check_device_error();
 
     const std::int32_t A = host_words[io.accepted], L = host_words[io.counts];
@@ -381,10 +381,9 @@ PendingBatch ProgramImpl::verify_paths(std::span<const SequenceHandle> sequences
         {.drafted = static_cast<std::uint16_t>(N - 1), .accepted = static_cast<std::uint16_t>(A), .ngram = true});
     defer_round(R * W, static_cast<std::uint32_t>(L), true, W, path_lanes);
     round_width_ = W;
-    runtime::ExecutionTiming timing;
-    timing.submit_host_ns = elapsed_ns(start);
-    lane.decode_ns += timing.submit_host_ns;
-    lane.decode_share_ns += timing.submit_host_ns;
+    const runtime::ExecutionTiming timing = decode_timing(start);
+    lane.decode_ns += timing.elapsed_ns();
+    lane.decode_share_ns += timing.elapsed_ns();
     pending_transaction_ = ++next_transaction_;
     auto pending = ContractAccess::make_pending(this, pending_transaction_, sequences,
                                                 {pending_tokens_.data(), static_cast<std::size_t>(W)}, timing,

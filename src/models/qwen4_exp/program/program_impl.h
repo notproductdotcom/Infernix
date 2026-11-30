@@ -2962,6 +2962,7 @@ public:
                         runtime::TokenMaskProvider* masks) {
         const GrammarScope grammar(*this, masks);
         const auto start = Clock::now();
+        round_wait_ns_   = 0;
         const auto batch = static_cast<std::int32_t>(sequences.size());
         if (batch <= 0 || batch > static_cast<std::int32_t>(options_.max_concurrency)) {
             throw std::logic_error("Qwen4Exp: decode batch is empty or too large");
@@ -3172,11 +3173,11 @@ public:
         for (std::int32_t b = 0; b < batch; ++b) { ++lanes_[lanes[b]].state_tokens; }
         sample(round_lanes, round_positions);
         defer_round(batch, 1, false, 1, round_lanes);
-        runtime::ExecutionTiming timing;
-        timing.submit_host_ns = elapsed_ns(start);
+        const runtime::ExecutionTiming timing = decode_timing(start);
+        const std::uint64_t round_ns          = timing.elapsed_ns();
         for (std::int32_t b = 0; b < batch; ++b) {
-            lanes_[lanes[b]].decode_ns += timing.submit_host_ns;
-            lanes_[lanes[b]].decode_share_ns += timing.submit_host_ns / static_cast<std::uint64_t>(batch);
+            lanes_[lanes[b]].decode_ns += round_ns;
+            lanes_[lanes[b]].decode_share_ns += round_ns / static_cast<std::uint64_t>(batch);
         }
         pending_transaction_  = ++next_transaction_;
         auto pending = ContractAccess::make_pending(this, pending_transaction_, sequences,
@@ -4838,6 +4839,26 @@ private:
 
     // A round's commit is part of its execution: its host span joins its rows' decode time (the prefill's for the
     // prefill's first token), as decode() and the prefill calls charge theirs.
+    // Blocks on the stream (or `event`) and charges the wait to the decode transaction's device_wait.
+    void wait_device() {
+        const auto begin = Clock::now();
+        device_.synchronize();
+        round_wait_ns_ += elapsed_ns(begin);
+    }
+    template <class Event> void wait_device(Event& event) {
+        const auto begin = Clock::now();
+        event.synchronize();
+        round_wait_ns_ += elapsed_ns(begin);
+    }
+    // A decode transaction's timing since `start`: its device waits apart from its host work.
+    [[nodiscard]] runtime::ExecutionTiming decode_timing(Clock::time_point start) const noexcept {
+        runtime::ExecutionTiming timing;
+        const std::uint64_t elapsed = elapsed_ns(start);
+        timing.device_wait_ns       = std::min(round_wait_ns_, elapsed);
+        timing.submit_host_ns       = elapsed - timing.device_wait_ns;
+        return timing;
+    }
+
     void charge_commit(std::span<const SequenceHandle> rows, Clock::time_point start, bool decode_round) {
         const std::uint64_t ns = elapsed_ns(start);
         for (const auto& row : rows) {
@@ -6342,9 +6363,9 @@ private:
             commit_graph(batch, W).executable.launch(s);
             commit_gate_.pending = true;
             device_.flush(); // submitted while the verification still runs
-            results_ready_.synchronize();
+            wait_device(results_ready_);
         } else {
-            device_.synchronize();
+            wait_device();
         }
         check_device_error();
 
@@ -6423,11 +6444,11 @@ private:
         defer_round(batch * W, advanced, true, W, std::span<const std::uint32_t>(lanes.data(), static_cast<std::size_t>(batch)),
                     drafted && !mtp_);
         round_width_ = W;
-        runtime::ExecutionTiming timing;
-        timing.submit_host_ns = elapsed_ns(start);
+        const runtime::ExecutionTiming timing = decode_timing(start);
+        const std::uint64_t round_ns          = timing.elapsed_ns();
         for (std::int32_t b = 0; b < batch; ++b) {
-            lanes_[lanes[b]].decode_ns += timing.submit_host_ns;
-            lanes_[lanes[b]].decode_share_ns += timing.submit_host_ns / static_cast<std::uint64_t>(batch);
+            lanes_[lanes[b]].decode_ns += round_ns;
+            lanes_[lanes[b]].decode_share_ns += round_ns / static_cast<std::uint64_t>(batch);
         }
         pending_transaction_ = ++next_transaction_;
         auto pending = ContractAccess::make_pending(this, pending_transaction_, sequences,
@@ -7296,7 +7317,7 @@ private:
                         ops::kSamplePurposeDecode, *work_, s);
         }
         CUDA_CHECK(cudaMemcpyAsync(host_sampled_.data(), sampled_.p, 4ULL * batch, cudaMemcpyDeviceToHost, s));
-        device_.synchronize();
+        wait_device();
         check_device_error();
         const auto* tokens = static_cast<const std::int32_t*>(host_sampled_.data());
         for (std::int32_t b = 0; b < batch; ++b) { pending_tokens_[b] = tokens[b]; }
@@ -8519,6 +8540,9 @@ private:
     std::uint64_t next_epoch_          = 0;
     std::uint64_t next_transaction_    = 0;
     std::uint64_t pending_transaction_ = 0;
+    // The host's time blocked on the device since the current decode transaction began (wait_device): the
+    // round's device_wait, which the throughput line's host share leaves out.
+    std::uint64_t round_wait_ns_ = 0;
     std::uint64_t revision_            = 1;
     // ---------------------------------------------------------------- vision (vision_program.cpp)
     // The encode window of the items ending past the reused prefix [0, reused).
