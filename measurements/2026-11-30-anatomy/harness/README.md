@@ -1,7 +1,9 @@
 # anatomy — where the time of a decode round goes
 
 The placement and warming A/Bs gained nothing, so the assumption behind them (the GPU spends much of
-a round waiting for CPU-served expert misses) is unproven. This run measures, per decode round:
+a round waiting for CPU-served expert misses) was measured here. Measured answer: it waits **5.5-8.5 %**
+of a round, the GPU is busy 98.4 % of it, and the round's length is driven by expert weights coming
+from RAM. This harness measures, per decode round:
 
 | quantity | where it comes from |
 |---|---|
@@ -24,6 +26,8 @@ device time, commit context 50 µs).
 | `anatomy-run.sh` | the one detached run: guards → image build → nsys smoke → phase A → phase A' → phase B → `start-normal.sh`. Logs every step, prints its estimate, restores production on any failure. `--dry-run`, `--rebuild`, `--date` |
 | `anatomy.py` | one phase per call: sends the requests (warm then measured, per class), reads the engine's request log and the round-clock lines, drives `nsys start`/`nsys stop`, writes one CSV row per request |
 | `start-anatomy.sh` | the restart path for the three phases: production args + extras + `--env` switches + extra compose files (a copy of `../start-engine.sh` with those two additions) |
+| `report-<date>.md` | the result: the round's anatomy, the cross-check with the round clock, the conclusion |
+| `scripts/` | the analysis: `analyze_rounds.py` (rounds → categories), `make_tables.py`, `crosscheck.py`, and the per-round CSVs it writes |
 | `compose.anatomy.yaml` | override that passes `INFERNIX_TMP_REPLAY_BENCH` through (the production compose.yaml declares only the placement and warming switches) |
 | `compose.profile.yaml` | override for phase B: image `infernix:profile` and the engine command wrapped in `nsys launch` |
 | `Dockerfile.profile` | `infernix:profile` = the running image + the Nsight Systems CLI from the CUDA apt repository (never touches `infernix:local-sm120a`) |
@@ -81,20 +85,26 @@ Pass criteria (printed by the run at the end): 4 ok requests per phase, phase A'
 `temporary switches | INFERNIX_TMP_REPLAY_BENCH=1099511627776` present in A and absent in A' and B,
 two `.nsys-rep` files written, engine healthy with the production command line at the end.
 
-## The next session: the analysis
+## The analysis (done: `report-2026-11-30.md`)
 
 Profiles live in `/work/l33thub/Models/Cache/anatomy/` (root-owned, hundreds of MB — never
-`cat` them, and never in git). Read them with the profile image:
+`cat` them, and never in git). The analysis is in `scripts/`:
 
 ```fish
-docker run --rm -v /work/l33thub/Models/Cache/anatomy:/a:ro --entrypoint nsys infernix:profile \
-  stats --report cuda_gpu_kern_sum --format csv /a/<name>.nsys-rep > kern-sum-<class>.csv
+cd /l33tcore/l33t-Engines/Infernix/tuning/x3d/anatomy/scripts
+# 1. export each report (the exports are not published either)
+docker run --rm -v /work/l33thub/Models/Cache/anatomy:/a:ro -v /tmp/anatomy-sqlite:/w \
+  --entrypoint nsys infernix:profile export --type sqlite -o /w/agentic.sqlite \
+  /a/<date>-anatomy-B-agentic.nsys-rep
+# 2. classify every round, then the tables and the cross-check
+python3 analyze_rounds.py /tmp/anatomy-sqlite/agentic.sqlite agentic rounds-agentic.csv > sum-agentic.json
+python3 make_tables.py sum-agentic.json sum-short.json .
+python3 crosscheck.py .. sum-agentic.json sum-short.json
 ```
 
-Useful reports: `cuda_gpu_kern_sum` (time by kernel), `cuda_gpu_trace` (per node, per round),
-`cuda_api_sum` (launches and the memcpy staging), `osrt_sum` (the host's syscalls between rounds),
-`nvtx_sum` (the engine's own ranges). Group the kernel names into the design's §8.3 layers: dense
-projections, expert kernels, staging copies, CPU waits, LM head and router, small kernels, gaps.
+`analyze_rounds.py` documents the round boundaries (the `decode` NVTX range), the graph roles (the
+DFlash2 proposal graph is the one with 64 nodes, the commit-context graphs those with ≤ 8) and the
+kernel-name → category map, with the categories of the design's §8.3. Nothing prints raw traces.
 
-Publishing follows `../../STATE.md` ("Publish results to the fork"): report, analysis, aggregated
-CSVs, the startup lines, the scripts — no prompts, no request logs, no `.nsys-rep`, no SQLite.
+Publishing follows `../../STATE.md` ("Publish results to the fork"): report, CSVs, scripts, the
+round-clock lines, the startup lines — no prompts, no request logs, no `.nsys-rep`, no SQLite.
