@@ -932,6 +932,22 @@ void test_route_predictor() {
     const auto keys = predictor.predict(0);
     check(std::vector<std::uint32_t>(keys.begin(), keys.end()) == std::vector<std::uint32_t>{3, 5},
           "rows learn and predict per lane");
+    // The CPU warming's ranking (frames): after 0 came 3 twice and 5 once, so 3 leads; with 3 in a VRAM frame the
+    // best expert outside VRAM is 5, and with both resident nothing that followed 0 is left to name.
+    {
+        RoutePredictor ranked(1, 8, 1, 1);
+        const std::int32_t tokens[] = {0, 3, 0, 3, 0, 5, 0};
+        for (const std::int32_t token : tokens) { ranked.observe(&token, 1, 1, lane0, {}); }
+        std::int32_t frames[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+        auto named = ranked.predict(0, frames);
+        check(named.size() == 1 && named[0] == 3, "with every expert outside VRAM the likeliest successor leads");
+        frames[3] = 12;
+        named = ranked.predict(0, frames);
+        check(named.size() == 1 && named[0] == 5, "a resident successor gives way to the next one outside VRAM");
+        frames[5] = 40;
+        check(ranked.predict(0, frames).empty(), "no successor outside VRAM: nothing is named");
+        check(ranked.predict(0).size() == 1 && ranked.predict(0)[0] == 3, "without frames the ranking is unchanged");
+    }
     bool threw = false;
     try {
         RoutePredictor empty(1, 8, 1, 0);

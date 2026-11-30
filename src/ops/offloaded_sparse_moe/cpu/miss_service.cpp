@@ -129,6 +129,7 @@ CpuMissService::CpuMissService(std::vector<Layer> layers, Options options)
     wake_event_ = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
     idle_timer_ = ::CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 #endif
+    if (options_.warm_records > 0) { warm_ = std::make_unique<CpuWarmQueue>(options_.warm_records, options_.warm_ahead); }
     thread_ = std::thread([this] { serve(); });
     } catch (...) {
         release();
@@ -265,7 +266,8 @@ void CpuMissService::serve() {
                             .ggml_a8    = ggml && options_.ggml_a8,
                             .nvfp4_a8   = options_.nvfp4_a8,
                             .shape      = options_.shape,
-                            .cpus       = options_.cpus});
+                            .cpus       = options_.cpus,
+                            .warm       = warm_.get()});
         const std::size_t hidden = static_cast<std::size_t>(options_.shape.hidden);
         const auto table_words   = static_cast<std::uint64_t>(csf::Geometry::of(options_.shape).table_words());
         // A tiered record: an expanded one, or a tagged compressed slot whose table is in the slot's tail (false: a
@@ -329,6 +331,7 @@ void CpuMissService::serve() {
             std::atomic_thread_fence(std::memory_order_acquire);
             seen = sequence;
             const MissRequest& r = *request_;
+            if (warm_) { warm_->reached(r.layer); } // its records and the earlier layers' need no warming now
             serving_layer        = r.layer;
             serving_jobs         = r.jobs;
             const Layer& layer   = layers_.at(static_cast<std::size_t>(r.layer));

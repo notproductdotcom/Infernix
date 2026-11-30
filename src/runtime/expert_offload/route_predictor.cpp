@@ -77,7 +77,7 @@ void RoutePredictor::observe(const std::int32_t* routes, std::size_t stride, std
     }
 }
 
-std::span<const std::uint32_t> RoutePredictor::predict(std::uint32_t layer) {
+std::span<const std::uint32_t> RoutePredictor::predict(std::uint32_t layer, const std::int32_t* frames) {
     keys_.clear();
     const float* counts = counts_.data() + static_cast<std::size_t>(layer) * experts_ * experts_;
     const float* out    = out_.data() + static_cast<std::size_t>(layer) * experts_;
@@ -92,6 +92,12 @@ std::span<const std::uint32_t> RoutePredictor::predict(std::uint32_t layer) {
             const float total = out[a];
             const float* row  = counts + static_cast<std::size_t>(a) * experts_;
             for (std::uint32_t b = 0; b < experts_; ++b) { score_[b] += row[b] / total; }
+        }
+        if (frames != nullptr) { // only experts outside VRAM compete (scores are never negative otherwise)
+            const std::int32_t* layer_frames = frames + static_cast<std::size_t>(layer) * experts_;
+            for (std::uint32_t b = 0; b < experts_; ++b) {
+                if (layer_frames[b] >= 0) { score_[b] = -1.0F; }
+            }
         }
         order_.resize(experts_);
         for (std::uint32_t b = 0; b < experts_; ++b) { order_[b] = b; }

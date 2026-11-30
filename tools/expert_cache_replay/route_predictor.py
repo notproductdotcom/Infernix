@@ -114,9 +114,11 @@ class TransitionPredictor:
                 self._add(seq[:, start:-1], seq[:, start + 1:], weights)
             self.last[lane] = tokens[:, -1, :]
 
-    def predict(self, layer, lanes=None):
+    def predict(self, layer, lanes=None, outside=None):
         """Layer `layer`'s keys (layer * experts + expert) for the next round, ascending (RoutePredictor::
-        predict): each lane of the last observed round (or `lanes`) names its `per_layer` best experts."""
+        predict): each lane of the last observed round (or `lanes`) names its `per_layer` best experts; with
+        `outside` (bool per expert of the layer: not in VRAM) its best among those alone (RoutePredictor::predict's
+        `frames`, the CPU warming's list)."""
         out = []
         experts = np.arange(self.E)
         for lane in (self.lanes if lanes is None else lanes):
@@ -127,6 +129,8 @@ class TransitionPredictor:
             for a in prev[layer]:
                 if 0 <= a < self.E and self.out[layer, a] > 0:
                     score += self.counts[layer, a] / self.out[layer, a]
+            if outside is not None:
+                score = np.where(outside, score, np.float32(-1.0))
             top = np.lexsort((experts, -score))[:self.P]
             out.append(top[score[top] > 0])
         keys = np.unique(np.concatenate(out)) if out else np.empty(0, np.int64)

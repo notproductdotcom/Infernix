@@ -309,6 +309,14 @@ public:
     }
     // Frames backed now, over every pool.
     [[nodiscard]] std::uint32_t frames() const noexcept;
+    // Predicted-miss warming (INFERNIX_TMP_CPU_WARM): whether the residency runs a route predictor, layer `layer`'s
+    // keys it predicts for the next round among those outside VRAM (the last settled round's lanes; ascending, valid
+    // until the next call), and whether a key is resident now.
+    [[nodiscard]] bool predicts() const noexcept { return predictor_ != nullptr; }
+    [[nodiscard]] std::span<const std::uint32_t> predicted(std::uint32_t layer);
+    [[nodiscard]] bool resident(std::uint32_t key) const noexcept {
+        return static_cast<const std::int32_t*>(table_host_.data())[key] >= 0;
+    }
 
     // Before a round: publishes the loads that completed since the last round, returns the
     // reservations of a round that was never settled, and with `landing` (decode and verification
@@ -492,8 +500,10 @@ private:
     HostExpertTier* tier_ = nullptr;
     bool exclusive_       = false; // attach_tier's exclusive
     // TEMPORARY (INFERNIX_TMP_ROUTE_PROTECT=<experts per layer and lane>, candidates §13 PUB-22): the
-    // route predictor whose next keys each layer's evictions spare; null without the switch.
+    // route predictor whose next keys each layer's evictions spare (protect_); also the predictor the CPU warming
+    // reads (INFERNIX_TMP_CPU_WARM, predicted()); null without either switch.
     std::unique_ptr<expert_cache::RoutePredictor> predictor_;
+    bool protect_ = false;
     // TEMPORARY (INFERNIX_TMP_REPLAY_BENCH=<rounds>, candidates §8.5 CF-03): the residency freezes at the
     // first round boundary after that many rounds (-1: never), so A/B arms replaying the same greedy
     // request see the same hits and misses.

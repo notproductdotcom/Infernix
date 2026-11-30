@@ -36,8 +36,10 @@ public:
     void observe(const std::int32_t* routes, std::size_t stride, std::int32_t columns,
                  std::span<const std::int32_t> lanes, std::span<const std::uint8_t> live);
     // Layer `layer`'s predicted keys (layer * experts + expert) for the next round, ascending; valid
-    // until the next call.
-    [[nodiscard]] std::span<const std::uint32_t> predict(std::uint32_t layer);
+    // until the next call. With `frames` (the residency's table, key-indexed, >= 0: in a VRAM frame) only the
+    // experts outside VRAM are ranked: each lane names its `per_layer` best among them (the CPU warming's list,
+    // INFERNIX_TMP_CPU_WARM).
+    [[nodiscard]] std::span<const std::uint32_t> predict(std::uint32_t layer, const std::int32_t* frames = nullptr);
 
 private:
     void add(std::uint32_t layer, const std::int32_t* from, const std::int32_t* to, float weight);

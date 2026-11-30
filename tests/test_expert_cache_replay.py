@@ -296,6 +296,35 @@ def test_transition_predictor_rescales_and_caps_a_rounds_tokens():
     assert fresh.out[0].sum() == pytest.approx(sum(fresh.growth ** i for i in range(rpred.MAX_ROUND_TOKENS - 1)), rel=1e-5)
 
 
+def test_transition_predictor_ranks_outside_vram_for_warming():
+    # After 0 came 3 twice and 5 once (RoutePredictor::predict's `frames`, test_expert_cache.cpp's same case).
+    predictor = rpred.TransitionPredictor(1, 8, per_layer=1)
+    for token in (0, 3, 0, 3, 0, 5, 0):
+        predictor.observe(_decode_round([[token]]))
+    outside = np.ones(8, bool)
+    assert predictor.predict(0, outside=outside).tolist() == [3]
+    outside[3] = False
+    assert predictor.predict(0, outside=outside).tolist() == [5]
+    outside[5] = False
+    assert predictor.predict(0, outside=outside).size == 0
+    assert predictor.predict(0).tolist() == [3]
+
+
+def test_warm_recall_runs_on_a_route_trace(tmp_path, capsys):
+    from tools.expert_cache_replay import warm_recall
+    trace = ht.synthetic_trace(layers=4, experts=32, top_k=4, requests=3, prompt=64, decode=96, chunk=32,
+                               verify_width=4, seed=2)
+    path = tmp_path / 'routes.bin'
+    ht.write_trace(path, trace.header, trace.rounds)
+    warm_recall.main([str(path), '--frames', '48', '--per-layer', '2,4', '--warmup-tokens', '32'])
+    out = capsys.readouterr().out
+    assert 'per layer 2: recall' in out and 'per layer 4: recall' in out
+    scores = warm_recall.score([ht.read_trace(path)], warm_recall.rp.Geometry(4, 32, 4), [2, 4], 32, 48)
+    for s in scores:
+        assert s.named_misses.sum() <= s.misses.sum() and s.named_used.sum() <= s.named.sum()
+        assert s.named.sum() <= s.groups * s.per_layer  # one lane: at most per_layer named a (round, layer)
+
+
 def test_protection_report_runs_on_a_route_trace(tmp_path, capsys):
     trace = ht.synthetic_trace(layers=4, experts=32, top_k=4, requests=3, prompt=64, decode=96, chunk=32,
                                verify_width=3, seed=2)

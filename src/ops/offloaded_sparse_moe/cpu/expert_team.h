@@ -29,6 +29,7 @@
 #include "ops/offloaded_sparse_moe/cpu/w4a16_expert.h"
 #include "ops/offloaded_sparse_moe/cpu/w4a4_expert.h"
 #include "ops/offloaded_sparse_moe/cpu/w4a8_expert.h"
+#include "ops/offloaded_sparse_moe/cpu/warm_queue.h"
 
 #include <atomic>
 #include <cstddef>
@@ -86,6 +87,9 @@ public:
         // Optional: the logical CPUs (a mask, bit i: CPU i) worker i may run on; 0 or a missing entry
         // leaves it unpinned (worker 0 is the caller, not pinned here).
         std::vector<std::uint64_t> cpus;
+        // Optional (INFERNIX_TMP_CPU_WARM): predicted misses that workers 1.. prefetch, one chunk at a time, while
+        // they spin for work (warm_queue.h). It must outlive the team. Worker 0, the caller, never warms.
+        CpuWarmQueue* warm = nullptr;
     };
 
     explicit CpuExpertTeam(Options options);
@@ -130,6 +134,7 @@ private:
     int max_jobs_;
     int spin_iterations_;
     int prefetch_bytes_;
+    CpuWarmQueue* warm_ = nullptr;
     ExpertShape shape_;
     std::vector<canon::A4Block> x_gate_; // [job][col][kGateUpBlocks]
     std::vector<canon::A4Block> x_up_;

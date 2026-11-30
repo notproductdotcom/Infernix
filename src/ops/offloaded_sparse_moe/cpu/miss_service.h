@@ -21,6 +21,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -79,6 +80,11 @@ public:
         // record address with bit 0 set (csf::kTag), in a request or from `records`, has its table in its slot's
         // tail. 0: every tiered record is expanded.
         std::uint64_t tier_csf_pitch = 0;
+        // Predicted-miss warming (INFERNIX_TMP_CPU_WARM; warm_queue.h): with warm_records > 0 the service owns a
+        // CpuWarmQueue of that many records a list and `warm_ahead` layers of window, which its workers drain while
+        // they wait and which each request advances to its layer; the caller publishes through warm_queue().
+        std::size_t warm_records = 0;
+        int warm_ahead           = 3;
         // Called once, on the service thread, when the thread stops serving, with failure()'s text
         // (the request it was serving and the exception). It must be safe to call from that
         // thread; its own exceptions are ignored.
@@ -91,6 +97,8 @@ public:
     CpuMissService& operator=(const CpuMissService&) = delete;
 
     [[nodiscard]] MoeCpuChannel channel(int layer) const;
+    // The warm queue (Options::warm_records), or null.
+    [[nodiscard]] CpuWarmQueue* warm_queue() noexcept { return warm_.get(); }
     [[nodiscard]] std::uint64_t served_requests() const noexcept { return served_.load(std::memory_order_relaxed); }
     [[nodiscard]] std::uint64_t served_experts() const noexcept { return experts_.load(std::memory_order_relaxed); }
     // Why the service thread stopped serving; empty while it serves. The device's wait for an
@@ -125,6 +133,7 @@ private:
 
     std::vector<Layer> layers_;
     Options options_;
+    std::unique_ptr<CpuWarmQueue> warm_; // before the thread, which reads it
     MissRequest* request_ = nullptr; // mapped
     std::uint16_t* x_     = nullptr; // mapped BF16 [H, kMaxCpuXColumns], H = options_.shape.hidden
     std::uint16_t* y_     = nullptr; // mapped BF16 [H, max(max_jobs, wide_jobs) * kMaxCpuColumns]

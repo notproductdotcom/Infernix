@@ -57,7 +57,7 @@ std::size_t h_index(int job, int col, int h_blocks = kHBlocks) {
 
 CpuExpertTeam::CpuExpertTeam(Options options)
     : workers_(options.workers), isa_(options.isa), max_jobs_(options.max_jobs),
-      spin_iterations_(options.spin_iterations), prefetch_bytes_(options.prefetch_bytes),
+      spin_iterations_(options.spin_iterations), prefetch_bytes_(options.prefetch_bytes), warm_(options.warm),
       shape_(options.shape), activation_(options.activation), ggml_(options.ggml) {
     if (!registered_shape(shape_) ||
         (shape_ != kFlashNextShape && (activation_ != ExpertActivation::kA16 || ggml_))) {
@@ -546,7 +546,8 @@ void CpuExpertTeam::worker_main(int w) {
     for (;;) {
         std::uint64_t now = epoch_.load(std::memory_order_acquire);
         for (int i = 0; now == seen && i < spin_iterations_; ++i) {
-            cpu_relax();
+            // A spinning worker warms the next layers' predicted misses, one chunk between checks of the epoch.
+            if (warm_ == nullptr || !warm_->step()) { cpu_relax(); }
             now = epoch_.load(std::memory_order_acquire);
         }
         while (now == seen) {

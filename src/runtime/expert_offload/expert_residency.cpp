@@ -132,6 +132,11 @@ ExpertResidency::ExpertResidency(const ExpertLayout& layout, std::vector<const s
     if (const auto per_layer = temporary_switches::integer("INFERNIX_TMP_ROUTE_PROTECT", 0, 0, 64); per_layer > 0) {
         predictor_ = std::make_unique<expert_cache::RoutePredictor>(layers_, experts_, top_k_,
                                                                     static_cast<std::uint32_t>(per_layer));
+        protect_ = true;
+    } else if (const int warm = temporary_switches::cpu_warm().per_layer; warm > 0) {
+        // The CPU warming's predictor only: it observes every round, and no eviction consults it.
+        predictor_ = std::make_unique<expert_cache::RoutePredictor>(layers_, experts_, top_k_,
+                                                                    static_cast<std::uint32_t>(warm));
     }
     CUDA_CHECK(cudaStreamCreateWithFlags(&copy_stream_, cudaStreamNonBlocking));
     CUDA_CHECK(cudaEventCreateWithFlags(&table_ready_, cudaEventDisableTiming));
@@ -788,6 +793,11 @@ void ExpertResidency::enqueue_route_download(cudaStream_t compute, std::int32_t 
     }
 }
 
+std::span<const std::uint32_t> ExpertResidency::predicted(std::uint32_t layer) {
+    if (!predictor_ || layer >= layers_) { return {}; }
+    return predictor_->predict(layer, static_cast<const std::int32_t*>(table_host_.data()));
+}
+
 void ExpertResidency::after_round(cudaStream_t compute, std::int32_t columns, std::size_t per_layer_budget,
                                   std::span<const std::uint8_t> live, std::span<const std::int32_t> lanes) {
     const RoundPart part{.columns = columns, .budget = per_layer_budget};
@@ -901,7 +911,7 @@ void ExpertResidency::route_round(std::int32_t first_column, std::int32_t column
         }
         const expert_cache::LfruPolicy::Guard guard = [this, layer] { return predictor_->predict(layer); };
         pool.controller->on_route(group_, round_, pool.commands, budget, tier_ != nullptr ? &admissible_ : nullptr,
-                                  tier_ != nullptr ? &evictable_ : nullptr, predictor_ ? &guard : nullptr);
+                                  tier_ != nullptr ? &evictable_ : nullptr, protect_ ? &guard : nullptr);
     }
     if (frozen_) { return; }
     if (adaptive_) {

@@ -47,6 +47,9 @@ constexpr Registration kSwitches[] = {
     // (runtime/expert_offload/route_predictor.h; candidates §13 PUB-22; A/B only after its replay
     // gains 3 points). Same bits (placement only).
     {"INFERNIX_TMP_ROUTE_PROTECT", Scope::All, Kind::Value},
+    // Flash-Next: =<per_layer>[,<ahead>] warms the predicted CPU misses of the next layers into the CPU's caches
+    // (cpu_warm(); ops/offloaded_sparse_moe/cpu/warm_queue.h). Same bits (prefetch hints).
+    {"INFERNIX_TMP_CPU_WARM", Scope::Qwen4Exp, Kind::Value},
     // =<rounds>: the replay bench (candidates §8.5 CF-03). The expert residency freezes after that many
     // rounds (its loads landed, then no admission, eviction, landing or prompt seed); Flash-Next's MTP
     // width cost keeps its prior, so greedy rounds repeat across runs; its release log reports the
@@ -131,6 +134,17 @@ std::pair<std::string, std::string> split_comma(const std::string& text) {
     const auto comma = text.find(',');
     if (comma == std::string::npos) { return {text, {}}; }
     return {text.substr(0, comma), text.substr(comma + 1)};
+}
+
+CpuWarm read_cpu_warm() {
+    const auto v = value("INFERNIX_TMP_CPU_WARM");
+    if (!v) { return {}; }
+    const auto [count, window] = split_comma(*v);
+    long per_layer = 0, ahead = 3;
+    if (!parse_long(count, 0, 64, per_layer) || (!window.empty() && !parse_long(window, 1, 8, ahead))) {
+        malformed("INFERNIX_TMP_CPU_WARM", *v, "<experts per layer 0-64>[,<layers ahead 1-8>] (for example 4,3)");
+    }
+    return {.per_layer = static_cast<int>(per_layer), .ahead = static_cast<int>(ahead)};
 }
 
 GwShape read_gw_shape() {
@@ -237,6 +251,11 @@ double continuing_prompt() {
     return fraction;
 }
 
+CpuWarm cpu_warm() {
+    static const CpuWarm warm = read_cpu_warm();
+    return warm;
+}
+
 GwShape gw_shape() {
     static const GwShape shape = read_gw_shape();
     return shape;
@@ -256,6 +275,7 @@ std::string describe(Scope scope) {
     // The offloaded-expert switches act on the Qwen families alone: Inkling 2 neither parses nor reports them.
     const bool offload_families = (static_cast<unsigned>(scope) & static_cast<unsigned>(Scope::All)) != 0;
     if (offload_families) { (void)continuing_prompt(); }
+    if ((static_cast<unsigned>(scope) & static_cast<unsigned>(Scope::Qwen4Exp)) != 0) { (void)cpu_warm(); }
     std::string out;
     for (std::size_t i = 0; i < kCount; ++i) {
         if ((static_cast<unsigned>(kSwitches[i].scope) & static_cast<unsigned>(scope)) == 0) { continue; }

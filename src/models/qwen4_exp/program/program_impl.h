@@ -1688,11 +1688,27 @@ public:
                     .nvfp4_a8    = cpu_narrow_a16() == ops::offloaded_moe::NarrowA16::kA8,
                     .records     = tier_.get(), // tier mode: SSD-only jobs read through the tier
                     .tier_csf_pitch = tier_ && tier_->csf() ? tier_->csf_pitch() : 0,
+                    // INFERNIX_TMP_CPU_WARM: room for every lane's predictions of every layer (warm_cpu).
+                    .warm_records = temporary_switches::cpu_warm().per_layer > 0
+                                        ? static_cast<std::size_t>(c_.num_hidden_layers) *
+                                              static_cast<std::size_t>(temporary_switches::cpu_warm().per_layer) *
+                                              static_cast<std::size_t>(options_.max_concurrency)
+                                        : 0,
+                    .warm_ahead   = temporary_switches::cpu_warm().ahead,
                     // Reported when it happens; check_device_error then stops the Engine with it.
                     .on_failure  = [this](const std::string& why) {
                         diagnostic("Qwen3.8-Flash-Next: the CPU expert service stopped serving misses: " + why,
                                    DiagnosticLevel::Error);
                     }});
+            warm_record_bytes_ = record_stride;
+            if (const ops::offloaded_moe::CpuWarmQueue* warm = cpu_service_->warm_queue()) {
+                char line[192];
+                std::snprintf(line, sizeof(line),
+                              "CPU warming: %d predicted experts per layer and lane, prefetched up to %d layers ahead of "
+                              "the round's misses (INFERNIX_TMP_CPU_WARM; same bits)",
+                              temporary_switches::cpu_warm().per_layer, warm->ahead());
+                diagnostic(line, DiagnosticLevel::Info);
+            }
             for (std::uint32_t l = 0; l < c_.num_hidden_layers; ++l) {
                 experts.cpu.push_back(cpu_service_->channel(static_cast<int>(l)));
                 // Plain decode's divisor follows the context (plain_divisor): the calls read it from
@@ -3762,6 +3778,34 @@ private:
             report_drafter_pool();
         }
         apply_vram_target(false);
+        warm_cpu();
+    }
+
+    // INFERNIX_TMP_CPU_WARM: the next round's predicted experts that VRAM does not hold, in layer order, as the CPU
+    // team's warm list (ops/offloaded_sparse_moe/cpu/warm_queue.h). Their host records: the pinned bank's, the SSD
+    // tier's RAM slot or unpinned record; an expert only on the SSD is left out. Same bits (prefetch hints).
+    void warm_cpu() {
+        ops::offloaded_moe::CpuWarmQueue* warm = cpu_service_ ? cpu_service_->warm_queue() : nullptr;
+        if (warm == nullptr || !residency_ || !residency_->predicts()) { return; }
+        warm_records_.clear();
+        const std::uint32_t experts = c_.moe.experts;
+        for (std::uint32_t layer = 0; layer < c_.num_hidden_layers && warm_records_.size() < warm->capacity(); ++layer) {
+            const auto& bank = *parameters_.layers[layer].moe.bank;
+            for (const std::uint32_t key : residency_->predicted(layer)) {
+                if (residency_->resident(key)) { continue; }
+                const std::uint32_t expert  = key - layer * experts;
+                const std::uint8_t* record = nullptr;
+                if (bank.planes.records != nullptr) {
+                    record = reinterpret_cast<const std::uint8_t*>(bank.planes.records) +
+                             static_cast<std::uint64_t>(expert) * bank.planes.record_stride;
+                } else if (tier_) {
+                    record = tier_->host_record(tier_->key(layer, expert));
+                }
+                if (record == nullptr) { continue; }
+                warm_records_.push_back({.layer = static_cast<std::int32_t>(layer), .record = record});
+            }
+        }
+        warm->publish(warm_records_, static_cast<std::uint32_t>(warm_record_bytes_));
     }
 
 public:
@@ -8147,6 +8191,9 @@ private:
     void walk_abandon_taps(LayerWalk& walk) noexcept;
     std::unique_ptr<RouteTrace> trace_;
     std::unique_ptr<ops::offloaded_moe::CpuMissService> cpu_service_;
+    // INFERNIX_TMP_CPU_WARM: the warm list warm_cpu() builds each round, and the bytes of a record it prefetches.
+    std::vector<ops::offloaded_moe::CpuWarmRecord> warm_records_;
+    std::uint64_t warm_record_bytes_ = 0;
 
     // ---- prefill CPU split (design §19.3.12) ----
     // Gives the CPU the thinnest non-resident experts of a layer while the link carries the rest:

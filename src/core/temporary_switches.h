@@ -49,6 +49,18 @@ enum class Scope : std::uint8_t {
 // parses it, so a malformed value fails the start.
 [[nodiscard]] double continuing_prompt();
 
+// INFERNIX_TMP_CPU_WARM=<per_layer>[,<ahead>]: predicted-miss warming (Flash-Next design §10.4, option H2;
+// ops/offloaded_sparse_moe/cpu/warm_queue.h). A routing-sequence predictor (runtime/expert_offload/
+// route_predictor.h) names `per_layer` experts per layer and lane for each decode and verification round; those
+// VRAM does not hold are published before the round, and the CPU expert team's idle workers prefetch their host
+// records up to `ahead` layers (1-8, default 3) past the layer the round's misses have reached. Same bits
+// (prefetches are hints). Unset or 0: off. describe() parses it, so a malformed value fails the start.
+struct CpuWarm {
+    int per_layer = 0;
+    int ahead     = 3;
+};
+[[nodiscard]] CpuWarm cpu_warm();
+
 // INFERNIX_TMP_GW_SHAPE=<rows>x<stages>: the groupwise sliced-K pipelined kernel's forced block rows
 // (16, 32 or 64) and ring stages (1-4) instead of choose_sliced_k_shape's (ops/linear/common/
 // sliced_k_route.h); unset (0x0) keeps the rule.
