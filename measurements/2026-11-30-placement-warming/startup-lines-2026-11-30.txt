@@ -1,0 +1,45 @@
+# Startup lines of the placement campaign, 2026-11-30 (UTC).
+#
+# One pair per arm start: the arm the driver asked for, then the line the engine printed at
+# startup. 18 starts: 6 baseline (no placement line), 6 ccd,8, 6 vcache,8. There is no 'CPU
+# warming' line anywhere: INFERNIX_TMP_CPU_WARM was never set, its recall gate failed.
+#
+# Driver's own check (ab-driver.py check_startup): a switched arm whose line is missing, or a
+# baseline start that prints one, stops the campaign.
+
+cycle 1 ccd8 {INFERNIX_TMP_CPU_PLACEMENT: ccd,8}
+    2026-11-30T20:48:57Z   startup: 2026-11-30 20:48:50.676  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, alternating over the L3 domains, the largest first; w0:0 w1:8 w2:1 w3:9 w4:2 w5:10 w6:3 w7:11; engine thr
+cycle 1 vcache8 {INFERNIX_TMP_CPU_PLACEMENT: vcache,8}
+    2026-11-30T20:50:15Z   startup: 2026-11-30 20:50:08.014  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, the largest L3's cores first; w0:0 w1:1 w2:2 w3:3 w4:4 w5:5 w6:6 w7:7; engine thread unpinned
+cycle 1 baseline switches off
+    2026-11-30T20:51:19Z   startup: no placement line (switches off)
+cycle 2 baseline switches off
+    2026-11-30T20:52:23Z   startup: no placement line (switches off)
+cycle 2 vcache8 {INFERNIX_TMP_CPU_PLACEMENT: vcache,8}
+    2026-11-30T20:53:28Z   startup: 2026-11-30 20:53:19.415  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, the largest L3's cores first; w0:0 w1:1 w2:2 w3:3 w4:4 w5:5 w6:6 w7:7; engine thread unpinned
+cycle 2 ccd8 {INFERNIX_TMP_CPU_PLACEMENT: ccd,8}
+    2026-11-30T20:54:33Z   startup: 2026-11-30 20:54:24.467  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, alternating over the L3 domains, the largest first; w0:0 w1:8 w2:1 w3:9 w4:2 w5:10 w6:3 w7:11; engine thr
+cycle 3 vcache8 {INFERNIX_TMP_CPU_PLACEMENT: vcache,8}
+    2026-11-30T20:55:34Z   startup: 2026-11-30 20:55:27.470  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, the largest L3's cores first; w0:0 w1:1 w2:2 w3:3 w4:4 w5:5 w6:6 w7:7; engine thread unpinned
+cycle 3 baseline switches off
+    2026-11-30T20:56:37Z   startup: no placement line (switches off)
+cycle 3 ccd8 {INFERNIX_TMP_CPU_PLACEMENT: ccd,8}
+    2026-11-30T20:57:40Z   startup: 2026-11-30 20:57:32.244  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, alternating over the L3 domains, the largest first; w0:0 w1:8 w2:1 w3:9 w4:2 w5:10 w6:3 w7:11; engine thr
+cycle 4 ccd8 {INFERNIX_TMP_CPU_PLACEMENT: ccd,8}
+    2026-11-30T20:58:43Z   startup: 2026-11-30 20:58:34.566  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, alternating over the L3 domains, the largest first; w0:0 w1:8 w2:1 w3:9 w4:2 w5:10 w6:3 w7:11; engine thr
+cycle 4 baseline switches off
+    2026-11-30T20:59:47Z   startup: no placement line (switches off)
+cycle 4 vcache8 {INFERNIX_TMP_CPU_PLACEMENT: vcache,8}
+    2026-11-30T21:00:52Z   startup: 2026-11-30 21:00:44.005  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, the largest L3's cores first; w0:0 w1:1 w2:2 w3:3 w4:4 w5:5 w6:6 w7:7; engine thread unpinned
+cycle 5 vcache8 {INFERNIX_TMP_CPU_PLACEMENT: vcache,8}
+    2026-11-30T21:01:56Z   startup: 2026-11-30 21:01:47.563  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, the largest L3's cores first; w0:0 w1:1 w2:2 w3:3 w4:4 w5:5 w6:6 w7:7; engine thread unpinned
+cycle 5 baseline switches off
+    2026-11-30T21:03:00Z   startup: no placement line (switches off)
+cycle 5 ccd8 {INFERNIX_TMP_CPU_PLACEMENT: ccd,8}
+    2026-11-30T21:04:04Z   startup: 2026-11-30 21:03:56.068  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, alternating over the L3 domains, the largest first; w0:0 w1:8 w2:1 w3:9 w4:2 w5:10 w6:3 w7:11; engine thr
+cycle 6 ccd8 {INFERNIX_TMP_CPU_PLACEMENT: ccd,8}
+    2026-11-30T21:05:08Z   startup: 2026-11-30 21:04:59.464  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, alternating over the L3 domains, the largest first; w0:0 w1:8 w2:1 w3:9 w4:2 w5:10 w6:3 w7:11; engine thr
+cycle 6 baseline switches off
+    2026-11-30T21:06:11Z   startup: no placement line (switches off)
+cycle 6 vcache8 {INFERNIX_TMP_CPU_PLACEMENT: vcache,8}
+    2026-11-30T21:07:16Z   startup: 2026-11-30 21:07:07.102  INFO  engine | CPU expert team placement: 8 workers, one worker pinned per physical core, the largest L3's cores first; w0:0 w1:1 w2:2 w3:3 w4:4 w5:5 w6:6 w7:7; engine thread unpinned
