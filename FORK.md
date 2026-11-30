@@ -52,6 +52,23 @@ Va con `vcache`: il prefetch porta i record nella L3 del CCD su cui girano i wor
 macchina (`--route-trace`), quale quota dei miss la lista del warming avrebbe nominato (recall), quanto spreca
 (precision) e quanti MiB occupa la finestra. Decide se vale l'A/B e con quale `per_layer`.
 
+**4. Finestra di lettura della copia dei miss via PCIe** (`INFERNIX_TMP_STAGE_CTAS=<n>`, 1-170, default 16). I miss
+che la GPU non lascia alla CPU li copia in VRAM un kernel di staging che legge la RAM attraverso il PCIe con `n` blocchi,
+ciascuno con 16 KiB in volo: la banda è la finestra (`n` x 16 KiB) divisa per la latenza delle letture. Upstream ha
+fissato 16 blocchi su una 5090 a PCIe 5.0 x8, dove bastavano a saturare il link (32 misuravano -1,7 %). L'anatomia del
+round del 2026-11-30 (branch `measurements`) ha misurato su questa macchina, a x16, lo staging come la parte più grande
+del round (3,3-5,9 ms, circa 19 GB/s effettivi): lo switch serve a provare finestre più larghe. Stessi bit.
+
+## Esiti misurati
+
+| data | cosa | esito |
+|---|---|---|
+| 2026-11-30 | placement `ccd,8` e `vcache,8` | decode invariato entro il rumore; `ccd,8` -3,7 % sul contesto lungo. Spenti. |
+| 2026-11-30 | warming dei miss previsti | recall del predittore 12-19 %, sotto la soglia del 30 %: A/B non fatto. Spento. |
+| 2026-11-30 | anatomia del round | GPU occupata 98 %, attesa della CPU 5-8 %, host tra i round circa 0; la voce più grande è lo staging via PCIe |
+
+I rapporti completi sono sul branch `measurements`, cartella `measurements/`.
+
 ## Cosa è verificato e cosa no
 
 Verificato in un container Linux senza GPU (CPU con AVX-512 VNNI, CUDA 13.4.92): tutti i file del motore toccati

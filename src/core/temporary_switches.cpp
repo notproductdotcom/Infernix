@@ -38,6 +38,10 @@ constexpr Registration kSwitches[] = {
     {"INFERNIX_TMP_LINK_SHARE", Scope::All, Kind::Value},
     {"INFERNIX_TMP_CPU_PLACEMENT", Scope::All, Kind::Value},
     {"INFERNIX_TMP_STAGING_SLOTS", Scope::All, Kind::Value},
+    // Offloaded experts: =<n> (1-170) stage CTAs per stage launch instead of 16, a window of n x 16 KiB of host reads
+    // in flight for the misses the GPU copies over PCIe (ops/offloaded_sparse_moe/cuda/moe_layer.cu stage_ctas;
+    // 16 was fitted on a PCIe 5.0 x8 link). Same bits (placement only).
+    {"INFERNIX_TMP_STAGE_CTAS", Scope::All, Kind::Value},
 
     // Debug diagnostic: the prefill projection inputs' FP16 headroom scan, written to this path
     // (models/qwen4_exp/execution/activation_scan.cpp).

@@ -361,6 +361,17 @@ __device__ const std::uint8_t* fetch_wait(const MoeExpertSource& source, FetchCa
 
 constexpr int kStageCtas  = 16;    // with 16 KiB chunks, a 256 KiB window of host reads in flight
 constexpr int kStageChunk = 16384;
+
+// The stage launches' CTAs: kStageCtas, or INFERNIX_TMP_STAGE_CTAS. The window of host reads in flight is CTAs x
+// kStageChunk, and the link's rate is that window over the read latency: 16 CTAs (256 KiB) filled the RTX 5090's
+// PCIe 5.0 x8 link (SM reads 23.5-24.0 GB/s against 27.6 GB/s by copy engine; 32 CTAs measured -1.7 %, design
+// §19.2), and an x16 link may need a wider window. The kernel strides by gridDim.x, so any count copies the same
+// bytes to the same places: placement only.
+int stage_ctas() {
+    static const int ctas =
+        static_cast<int>(temporary_switches::integer("INFERNIX_TMP_STAGE_CTAS", kStageCtas, 1, 170));
+    return ctas;
+}
 constexpr int kMaxPassJobs = 512;
 
 // A CSF record's geometry (csf_record.h) at a bank's expert geometry.
@@ -3392,7 +3403,7 @@ void moe_experts(const Tensor& x, const MoeDispatch& dispatch, const MoeExpertSo
             buffer.landing         = nullptr; // landing is for forked calls only
             buffer.landing_slots   = 0;
             if (pass >= 2) { CUDA_CHECK(cudaStreamWaitEvent(source.overlap_stream, events[3 + b], 0)); }
-            stage_kernel<<<kStageCtas, kThreads, 0, source.overlap_stream>>>(dispatch, buffer, base, jobs, flags,
+            stage_kernel<<<stage_ctas(), kThreads, 0, source.overlap_stream>>>(dispatch, buffer, base, jobs, flags,
                                                                             job_records, fetch, StageBytes{});
             check_launch("stage");
             CUDA_CHECK(cudaEventRecord(events[1 + b], source.overlap_stream));
@@ -3426,12 +3437,12 @@ void moe_experts(const Tensor& x, const MoeDispatch& dispatch, const MoeExpertSo
             // reported consumed by the second copy, their last reader. (Until 2026-10-27 a fetch-served
             // call staged unsplit; the SSD tier always has a fetch channel, so its decode lost the split:
             // Dense8 with the tier holding every expert, gate/up and down kernels +113 ms over 98 rounds.)
-            stage_kernel<<<kStageCtas, kThreads, 0, source.fork_stream>>>(
+            stage_kernel<<<stage_ctas(), kThreads, 0, source.fork_stream>>>(
                 dispatch, source, 0, max_jobs, flags, job_records, fetch,
                 StageBytes{0, down->begin, down->end, down->record, true, false});
             check_launch("stage gate/up");
             CUDA_CHECK(cudaEventRecord(source.split_events[0], source.fork_stream));
-            stage_kernel<<<kStageCtas, kThreads, 0, source.fork_stream>>>(
+            stage_kernel<<<stage_ctas(), kThreads, 0, source.fork_stream>>>(
                 dispatch, source, 0, max_jobs, flags, job_records, fetch,
                 StageBytes{down->begin, down->end, 0, 0, false, true});
             check_launch("stage down");
@@ -3448,7 +3459,7 @@ void moe_experts(const Tensor& x, const MoeDispatch& dispatch, const MoeExpertSo
             if (wait_for_cpu) { moe_experts_cpu_wait(x, dispatch, source, max_jobs, workspace, outputs, stream); }
             return;
         }
-        stage_kernel<<<kStageCtas, kThreads, 0, source.fork_stream>>>(dispatch, source, 0, max_jobs, flags,
+        stage_kernel<<<stage_ctas(), kThreads, 0, source.fork_stream>>>(dispatch, source, 0, max_jobs, flags,
                                                                       job_records, fetch, StageBytes{});
         check_launch("stage");
         launch_pass(x.ne[1], xs, dispatch, source, top_k, job_records, flags, 0, max_jobs, layout, outputs.ne[1], out,
@@ -3471,7 +3482,7 @@ void moe_experts(const Tensor& x, const MoeDispatch& dispatch, const MoeExpertSo
     unlanded.landing_slots   = 0;
     for (int base = 0; base < max_jobs; base += pass_jobs) {
         const int jobs = std::min(pass_jobs, max_jobs - base);
-        CUDA_CHECK(pdl::launch_consumer({dim3(source.staging_slots > 0 ? kStageCtas : 1), dim3(kThreads), 0, stream},
+        CUDA_CHECK(pdl::launch_consumer({dim3(source.staging_slots > 0 ? stage_ctas() : 1), dim3(kThreads), 0, stream},
                                         stage_kernel, dispatch, unlanded, base, jobs, flags, job_records, fetch,
                                         StageBytes{}));
         launch_pass(x.ne[1], static_cast<const bf16*>(x.data), dispatch, source, top_k, job_records, flags, base, jobs,
