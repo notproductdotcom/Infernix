@@ -176,9 +176,12 @@ OffloadSwitches read_offload() {
         const auto [mode, count] = split_comma(*v);
         long workers             = 0;
         const bool counted       = count.empty() || parse_long(count, 1, 40, workers);
-        if (counted && (mode == "default" || mode == "physical" || mode == "physical-set")) {
+        if (counted && (mode == "default" || mode == "physical" || mode == "physical-set" || mode == "ccd" ||
+                        mode == "vcache")) {
             s.placement = mode == "physical"       ? OffloadSwitches::Placement::kPhysical
                           : mode == "physical-set" ? OffloadSwitches::Placement::kPhysicalSet
+                          : mode == "ccd"          ? OffloadSwitches::Placement::kCcd
+                          : mode == "vcache"       ? OffloadSwitches::Placement::kVcache
                                                    : OffloadSwitches::Placement::kDefault;
             s.workers   = static_cast<std::uint32_t>(workers);
         } else {

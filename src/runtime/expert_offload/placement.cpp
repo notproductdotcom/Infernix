@@ -90,6 +90,17 @@ CpuPlacement cpu_placement(const OffloadSwitches& switches, std::uint32_t config
         }
         break;
     }
+    case OffloadSwitches::Placement::kCcd:
+    case OffloadSwitches::Placement::kVcache: {
+        const bool fill = switches.placement == OffloadSwitches::Placement::kVcache;
+        mode = fill ? "one worker pinned per physical core, the largest L3's cores first"
+                    : "one worker pinned per physical core, alternating over the L3 domains, the largest first";
+        const std::vector<std::size_t> order = l3_core_order(cores, fill);
+        for (std::uint32_t w = 0; w < out.workers; ++w) {
+            out.cpus.push_back(w < order.size() ? first_thread(cores[order[w]].cpus) : 0U);
+        }
+        break;
+    }
     case OffloadSwitches::Placement::kPhysicalSet: {
         mode = "every worker on the first logical CPU of any physical core";
         std::uint64_t set = 0;
@@ -106,7 +117,8 @@ CpuPlacement cpu_placement(const OffloadSwitches& switches, std::uint32_t config
     }
     }
     out.text = "CPU expert team placement: " + std::to_string(out.workers) + " workers" + capped + ", " + mode + ";";
-    if (switches.placement == OffloadSwitches::Placement::kPhysical) {
+    if (switches.placement == OffloadSwitches::Placement::kPhysical || switches.placement == OffloadSwitches::Placement::kCcd ||
+        switches.placement == OffloadSwitches::Placement::kVcache) {
         for (std::uint32_t w = 0; w < out.workers; ++w) { out.text += " w" + std::to_string(w) + ":" + cpu_list(out.cpus[w]); }
         if (out.workers > cores.size()) { out.text += " (workers past the physical cores run unpinned)"; }
     } else {

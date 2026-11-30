@@ -13,7 +13,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -48,6 +50,71 @@ int main() {
     check(decode_link_share_256(0.0, 10'650.0, 5'308'416.0) == 0 && decode_link_share_256(27.5e9, 0.0, 1.0) == 0,
           "no measured link or CPU rate gives no share");
     check(decode_link_share_256(1.0e15, 1.0, 1.0) == 256, "a link far faster than the CPU takes every miss");
+
+    // A two-CCD Ryzen's topology from sysfs (a 9950X3D: cores 0-7 on the V-cache CCD with a 96 MiB L3, 8-15 on the
+    // other with 32 MiB, SMT siblings n and n + 16), and the L3-aware placements' core orders over it.
+    {
+        namespace fs = std::filesystem;
+        const fs::path sysfs = fs::temp_directory_path() / "infernix_cpu_topology_x3d";
+        fs::remove_all(sysfs);
+        const auto write = [](const fs::path& path, const std::string& text) {
+            fs::create_directories(path.parent_path());
+            std::ofstream(path) << text << '\n';
+        };
+        const fs::path root = sysfs / "devices" / "system" / "cpu";
+        write(root / "online", "0-31");
+        for (int cpu = 0; cpu < 32; ++cpu) {
+            const int core     = cpu % 16;
+            const fs::path dir = root / ("cpu" + std::to_string(cpu));
+            write(dir / "topology" / "physical_package_id", "0");
+            write(dir / "topology" / "core_id", std::to_string(core));
+            write(dir / "cache" / "index0" / "level", "1");
+            write(dir / "cache" / "index2" / "level", "2");
+            write(dir / "cache" / "index3" / "level", "3");
+            write(dir / "cache" / "index3" / "id", core < 8 ? "0" : "1");
+            write(dir / "cache" / "index3" / "size", core < 8 ? "98304K" : "32768K");
+        }
+        using infernix::PhysicalCore;
+        const std::vector<PhysicalCore> cores = infernix::physical_cores_from_sysfs(sysfs);
+        check(cores.size() == 16, "x3d: sixteen physical cores");
+        bool siblings = cores.size() == 16, domains = siblings;
+        for (std::size_t i = 0; i < cores.size(); ++i) {
+            siblings = siblings && cores[i].cpus == ((std::uint64_t{1} << i) | (std::uint64_t{1} << (i + 16)));
+            domains  = domains && cores[i].l3 == (i < 8 ? 0U : 1U) &&
+                      cores[i].l3_bytes == (i < 8 ? std::uint64_t{96} << 20 : std::uint64_t{32} << 20);
+        }
+        check(siblings, "x3d: each core holds CPUs n and n + 16");
+        check(domains, "x3d: cores 0-7 share the 96 MiB L3, 8-15 the 32 MiB one");
+
+        using infernix::l3_core_order;
+        const std::vector<std::size_t> ccd    = l3_core_order(cores, false);
+        const std::vector<std::size_t> vcache = l3_core_order(cores, true);
+        check(ccd.size() == 16 && vcache.size() == 16, "x3d: the orders cover every core");
+        check(ccd.size() == 16 && ccd[0] == 0 && ccd[1] == 8 && ccd[2] == 1 && ccd[3] == 9 && ccd[15] == 15,
+              "ccd: the domains alternate, the V-cache CCD first");
+        check(vcache.size() == 16 && vcache[0] == 0 && vcache[7] == 7 && vcache[8] == 8,
+              "vcache: the V-cache CCD's cores, then the other's");
+        // The larger L3 leads even when the OS names it second.
+        std::vector<PhysicalCore> swapped = cores;
+        for (PhysicalCore& core : swapped) { core.l3 = 1U - core.l3; }
+        const std::vector<std::size_t> led = l3_core_order(swapped, true);
+        check(led.size() == 16 && led[0] == 0 && led[8] == 8, "vcache: the largest L3 first, whatever its index");
+        // One L3 (a 9950X): both orders are the OS's.
+        std::vector<PhysicalCore> single = cores;
+        for (PhysicalCore& core : single) { core.l3 = 0; core.l3_bytes = std::uint64_t{64} << 20; }
+        const std::vector<std::size_t> flat = l3_core_order(single, false);
+        bool os_order = flat.size() == 16;
+        for (std::size_t i = 0; os_order && i < flat.size(); ++i) { os_order = flat[i] == i; }
+        check(os_order, "one L3: the OS's order");
+
+        // Without cache directories (a VM) every core is domain 0 of unknown size.
+        for (int cpu = 0; cpu < 32; ++cpu) { fs::remove_all(root / ("cpu" + std::to_string(cpu)) / "cache"); }
+        const std::vector<PhysicalCore> bare = infernix::physical_cores_from_sysfs(sysfs);
+        bool unknown = bare.size() == 16;
+        for (const PhysicalCore& core : bare) { unknown = unknown && core.l3 == 0 && core.l3_bytes == 0; }
+        check(unknown, "no cache directories: one domain of unknown size");
+        fs::remove_all(sysfs);
+    }
 
     // The settled CPU rates: a second reading after a pause, more while one beats the best experts/s by over 10 %,
     // at most three; the best of each rate stands.

@@ -72,11 +72,15 @@ struct GwShape {
 //                                 the record bytes), rounded to 0.05 within [0.10, 0.60] as Strata
 //                                 does; a number fixes s; `divisor` keeps Flash-Next's NVFP4 W4A16
 //                                 banks on the divisor rule instead of the share form.
-//   INFERNIX_TMP_CPU_PLACEMENT    physical | physical-set [,<workers>]   the CPU expert team one worker
-//                                 per physical core, P-cores first, no SMT siblings: "physical" pins
-//                                 worker i to core i's first logical CPU, "physical-set" lets every
-//                                 worker run on any core's first logical CPU. <workers> overrides
-//                                 the worker count (P-1 + 8 E on an i9-13900K: physical,15).
+//   INFERNIX_TMP_CPU_PLACEMENT    default | physical | physical-set | ccd | vcache [,<workers>]   the CPU
+//                                 expert team one worker per physical core, P-cores first, no SMT
+//                                 siblings: "physical" pins worker i to core i's first logical CPU,
+//                                 "physical-set" lets every worker run on any core's first logical CPU.
+//                                 On a CPU of several L3 domains (a two-CCD Ryzen) "ccd" pins the workers
+//                                 one per core alternately over the domains, the largest L3 first (the
+//                                 memory bandwidth of both CCDs), and "vcache" fills the largest L3's
+//                                 domain first (a 9950X3D's V-cache CCD), then the next. <workers>
+//                                 overrides the worker count (P-1 + 8 E on an i9-13900K: physical,15).
 //   INFERNIX_TMP_STAGING_SLOTS    8..512     the staging slots instead of the width rule (a call whose
 //                                 jobs exceed them is not forked).
 struct OffloadSwitches {
@@ -84,7 +88,7 @@ struct OffloadSwitches {
     LinkShare link_share    = LinkShare::kDivisor;
     double link_share_fixed = 0.0;
 
-    enum class Placement : std::uint8_t { kDefault, kPhysical, kPhysicalSet };
+    enum class Placement : std::uint8_t { kDefault, kPhysical, kPhysicalSet, kCcd, kVcache };
     Placement placement   = Placement::kDefault;
     std::uint32_t workers = 0; // 0: the configured count
 

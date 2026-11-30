@@ -42,11 +42,51 @@ bool parse_cpu_list(const std::string& text, std::uint64_t& out) {
     return true;
 }
 
-bool read_text(const std::string& path, std::string& out) {
+bool read_text(const std::filesystem::path& path, std::string& out) {
     std::ifstream file(path);
     if (!file) { return false; }
     std::getline(file, out);
     return true;
+}
+
+// A sysfs cache size ("32768K", "96M", "1024"): bytes, 0 when unreadable.
+std::uint64_t parse_cache_size(const std::string& text) {
+    std::uint64_t value = 0;
+    std::size_t at      = 0;
+    while (at < text.size() && text[at] >= '0' && text[at] <= '9') {
+        value = value * 10 + static_cast<std::uint64_t>(text[at] - '0');
+        ++at;
+    }
+    if (at == 0) { return 0; }
+    const char unit = at < text.size() ? text[at] : '\0';
+    if (unit == 'K' || unit == 'k') { return value << 10; }
+    if (unit == 'M' || unit == 'm') { return value << 20; }
+    if (unit == 'G' || unit == 'g') { return value << 30; }
+    return value;
+}
+
+// A logical CPU's level-3 cache: its id (or, without one, its first shared CPU) and its size. False when the CPU
+// lists no level-3 cache.
+bool level3_cache(const std::filesystem::path& cpu, std::uint64_t& key, std::uint64_t& bytes) {
+    for (int index = 0; index < 8; ++index) {
+        const std::filesystem::path cache = cpu / "cache" / ("index" + std::to_string(index));
+        std::string level;
+        if (!read_text(cache / "level", level)) { continue; }
+        if (std::stoi(level) != 3) { continue; }
+        std::string text;
+        bytes = read_text(cache / "size", text) ? parse_cache_size(text) : 0;
+        if (read_text(cache / "id", text) && !text.empty()) {
+            key = std::stoull(text);
+            return true;
+        }
+        std::uint64_t shared = 0;
+        if (read_text(cache / "shared_cpu_list", text) && parse_cpu_list(text, shared) && shared != 0) {
+            key = (std::uint64_t{1} << 63) | static_cast<std::uint64_t>(std::countr_zero(shared));
+            return true;
+        }
+        return false;
+    }
+    return false;
 }
 #endif
 
@@ -71,26 +111,78 @@ std::vector<PhysicalCore> physical_cores() {
         at += entry->Size;
     }
 #elif defined(__linux__)
+    cores = physical_cores_from_sysfs("/sys");
+#endif
+    return cores;
+}
+
+std::vector<PhysicalCore> physical_cores_from_sysfs(const std::filesystem::path& sysfs) {
+    std::vector<PhysicalCore> cores;
+#if defined(__linux__)
+    const std::filesystem::path root = sysfs / "devices" / "system" / "cpu";
     std::uint64_t online = 0, performance = 0;
     std::string text;
-    if (!read_text("/sys/devices/system/cpu/online", text) || !parse_cpu_list(text, online)) { return cores; }
+    if (!read_text(root / "online", text) || !parse_cpu_list(text, online)) { return cores; }
     // Hybrid Intel CPUs list their P-cores here; elsewhere every core has the same class.
-    const bool hybrid = read_text("/sys/devices/cpu_core/cpus", text) && parse_cpu_list(text, performance);
+    const bool hybrid = read_text(sysfs / "devices" / "cpu_core" / "cpus", text) && parse_cpu_list(text, performance);
     std::map<std::pair<int, int>, std::size_t> index; // (package, core id) -> cores[i]
+    std::map<std::uint64_t, std::uint32_t> domains;   // L3 key -> domain, in the order the cores name them
     for (int cpu = 0; cpu < 64; ++cpu) {
         if (((online >> cpu) & 1U) == 0) { continue; }
-        const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/topology/";
+        const std::filesystem::path base = root / ("cpu" + std::to_string(cpu));
         std::string package, core;
-        if (!read_text(base + "physical_package_id", package) || !read_text(base + "core_id", core)) { return {}; }
+        if (!read_text(base / "topology" / "physical_package_id", package) ||
+            !read_text(base / "topology" / "core_id", core)) {
+            return {};
+        }
         const auto key = std::make_pair(std::stoi(package), std::stoi(core));
         const auto [it, added] = index.emplace(key, cores.size());
         if (added) {
-            cores.push_back({0, static_cast<std::uint8_t>(hybrid && ((performance >> cpu) & 1U) != 0 ? 1 : 0)});
+            PhysicalCore entry{0, static_cast<std::uint8_t>(hybrid && ((performance >> cpu) & 1U) != 0 ? 1 : 0)};
+            std::uint64_t l3_key = 0, l3_bytes = 0;
+            if (level3_cache(base, l3_key, l3_bytes)) {
+                const auto [domain, fresh] = domains.emplace(l3_key, static_cast<std::uint32_t>(domains.size()));
+                entry.l3       = domain->second;
+                entry.l3_bytes = l3_bytes;
+            }
+            cores.push_back(entry);
         }
         cores[it->second].cpus |= std::uint64_t{1} << cpu;
     }
+#else
+    (void)sysfs;
 #endif
     return cores;
+}
+
+std::vector<std::size_t> l3_core_order(const std::vector<PhysicalCore>& cores, bool fill) {
+    // The domains, largest L3 first, and each one's cores in the OS's order.
+    std::vector<std::vector<std::size_t>> domains;
+    std::vector<std::uint64_t> bytes;
+    for (std::size_t i = 0; i < cores.size(); ++i) {
+        const std::uint32_t d = cores[i].l3;
+        if (d >= domains.size()) {
+            domains.resize(d + 1U);
+            bytes.resize(d + 1U, 0);
+        }
+        domains[d].push_back(i);
+        bytes[d] = std::max(bytes[d], cores[i].l3_bytes);
+    }
+    std::vector<std::size_t> rank(domains.size());
+    for (std::size_t d = 0; d < rank.size(); ++d) { rank[d] = d; }
+    std::stable_sort(rank.begin(), rank.end(), [&](std::size_t a, std::size_t b) { return bytes[a] > bytes[b]; });
+    std::vector<std::size_t> order;
+    order.reserve(cores.size());
+    if (fill) {
+        for (const std::size_t d : rank) { order.insert(order.end(), domains[d].begin(), domains[d].end()); }
+        return order;
+    }
+    for (std::size_t turn = 0; order.size() < cores.size(); ++turn) {
+        for (const std::size_t d : rank) {
+            if (turn < domains[d].size()) { order.push_back(domains[d][turn]); }
+        }
+    }
+    return order;
 }
 
 std::uint32_t process_logical_cpus() noexcept {
