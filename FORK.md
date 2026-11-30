@@ -64,22 +64,37 @@ Non verificato: il link completo di `infernix-serve` (richiede tutti i kernel CU
 
 ## Build sulla macchina
 
-Con la cartella del motore di oggi (`/l33tcore/l33t-Engines/Infernix`, `./infernix.sh`):
+Installazione attuale (2026-11-30):
 
-```bash
-cd /work/l33thub/engine-repos/infernix
-git remote add fork https://github.com/notproductdotcom/Infernix
-git fetch fork
-```
+| cosa | dove |
+|---|---|
+| clone del fork | `/home/jo/Projects/Infernix-x3d`, `origin` = il fork, `upstream` = Wallawalla47/Infernix |
+| branch attivo nel clone | `x3d`: deve restare quello attivo, perché `update` fa `git reset --hard <ref>` sul branch attivo |
+| sorgente del motore | `INFERNIX_SRC=/home/jo/Projects/Infernix-x3d` in `/l33tcore/l33t-Engines/Infernix/.env` |
+| `.env` di prima del fork | `/l33tcore/l33t-Engines/Infernix/.env.before-x3d` |
+| immagine di prima del fork | `infernix:rollback-20261130-1103` (`windows-2026.11.27`) |
+
+Per compilare l'ultima versione di `x3d` pubblicata sul fork:
 
 ```bash
 cd /l33tcore/l33t-Engines/Infernix
-setsid nohup ./infernix.sh update fork/x3d --forza >/dev/null 2>&1 &
+setsid nohup ./infernix.sh update origin/x3d >/dev/null 2>&1 &
 ```
 
-`update` fa `git reset --hard fork/x3d` sul clone e ricompila. Il rollback resta `./infernix.sh rollback`. La base
-del fork è `main` upstream, più recente del `windows-2026.11.27` che gira oggi: il confronto giusto è **dentro la
-stessa build**, switch spenti contro switch accesi, non contro l'immagine vecchia.
+`update` fa `git fetch` del fork, porta `x3d` su `origin/x3d`, ferma il motore e ricompila (6-10 minuti); **non**
+riavvia il motore. Se l'ultima build ha già lo stesso nome (`./infernix.sh status`), aggiungi `--forza`. Esito:
+`tail -n 5` dell'ultimo `upgrade-*.log` (su CachyOS `ls` è `eza`: usa `command ls -t`). Poi
+`./infernix.sh swift sweat`.
+
+Tornare al motore di prima del fork:
+
+```bash
+cd /l33tcore/l33t-Engines/Infernix && cp .env.before-x3d .env && ./infernix.sh rollback && ./infernix.sh swift sweat
+```
+
+La base del fork è `main` upstream, più recente del `windows-2026.11.27` che girava prima: il confronto giusto è
+**dentro la stessa build**, switch spenti contro switch accesi, non contro l'immagine vecchia. Il log del motore
+scrive gli orari in UTC.
 
 Gli switch vanno in `compose.yaml`, sotto `environment:`:
 
@@ -97,7 +112,7 @@ Da incollare come primo messaggio di un agente che lavora sulla macchina, nella 
 Sei sulla macchina che fa girare Infernix in Docker (`/l33tcore/l33t-Engines/Infernix`, avvio con
 `./infernix.sh swift sweat`). Hardware: Ryzen 9 9950X3D, RTX 5090 32 GB PCIe 5.0 x16, 62 GB RAM, CachyOS. Modello:
 Swift 1.5 Qwen3.8-Flash-Next NVFP4 Dense8, drafter DFlash2, KV nvfp4, 2 corsie, contesto 262K. Il motore è il
-branch `x3d` del fork `notproductdotcom/Infernix`; leggi `FORK.md` nel clone `/work/l33thub/engine-repos/infernix`
+branch `x3d` del fork `notproductdotcom/Infernix`; leggi `FORK.md` nel clone `/home/jo/Projects/Infernix-x3d`
 prima di tutto. Note di tuning della macchina: `NOTES.md` e `MEASUREMENTS.md` nella cartella del motore.
 
 Compito: misurare se le tre novità del fork aumentano i token/s in decode, e lasciare la configurazione migliore.
@@ -105,8 +120,9 @@ Non modificare il codice del motore. Non usare opzioni che cambiano l'output (`-
 `--a8-activations`, `--a16-activations`, KV sotto nvfp4). `vision` resta acceso. Non toccare `mem_limit`,
 `--ram-free-mib`, `--host-context-mib`.
 
-**Passo 0, build.** Se l'immagine non è già `fork/x3d` (`./infernix.sh status`), segui "Build sulla macchina" in
-`FORK.md`. Verifica all'avvio che il log non abbia errori e che, senza switch, non compaiano i righi
+**Passo 0, build.** `./infernix.sh status` deve mostrare una build di `x3d` con l'ultimo commit di `origin/x3d`
+(`git -C /home/jo/Projects/Infernix-x3d log --oneline -1 origin/x3d` dopo un `git fetch`); se no, segui "Build sulla
+macchina" in `FORK.md`. Verifica all'avvio che il log non abbia errori e che, senza switch, non compaiano i righi
 `CPU warming` né `CPU expert team placement`.
 
 **Passo 1, traccia e recall (decide il passo 3).** Avvia con `--route-trace /state/routes-<data>.bin` aggiunto a
