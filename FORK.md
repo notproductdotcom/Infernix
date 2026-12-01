@@ -123,65 +123,106 @@ Gli switch vanno in `compose.yaml`, sotto `environment:`:
       INFERNIX_TMP_CPU_WARM: "4,3"
 ```
 
-## Prompt per l'agente locale
+## Valutazione sui dati raccolti (2026-12-01)
 
-Da incollare come primo messaggio di un agente che lavora sulla macchina, nella cartella del motore.
+Tutte le cifre vengono da `measurements/` sul branch `measurements`: anatomia del round (nsys + orologio del motore),
+sonda GPU, A/B del placement e dei blocchi di staging.
+
+**Il round.** Agentica 118K: 13,9 ms medi, 2,36 token per round, 170 tok/s. Corta 5K: 14,9 ms, 2,47, 166 tok/s.
+GPU occupata il 98 % del round, host tra i round 9 µs. Esperti per round: 782 in VRAM, 75 calcolati dalla CPU,
+18 copiati via PCIe (corta: 775 / 86 / 35).
+
+**Il percorso miss, tempo davvero scoperto nel round** (nessun altro kernel in corso):
+
+| parte | agentica | corta |
+|---|---:|---:|
+| copia dei miss via PCIe | 0,85 ms | 2,0 ms |
+| attesa della CPU | 0,63 ms | 0,76 ms |
+| promozioni in VRAM | 0,59 ms | 0,62 ms |
+| totale | 2,1 ms (18 %) | 3,4 ms (25 %) |
+
+È il tetto di ogni lavoro su CPU, PCIe e RAM: con tutti gli esperti in VRAM il round sarebbe più corto del 18-25 %.
+Il resto è aritmetica del modello sui kernel GPU.
+
+**Il pavimento di calcolo.** I round a larghezza 1 con meno miss durano 8,0 ms; il design di upstream prevede 4,5 ms
+(obiettivo) e 6,2 (prudente). I due kernel degli esperti stanno al 76-79 % del limite HBM più i ~5 µs fissi per
+lancio (`gate_up_nmma4` 27 µs per 26 MB, `down_nmma4` 17 µs per 13 MB). Il margine sta nei ~400 kernel piccoli per
+round da 6-10 µs, dominati dal costo fisso: è l'opzione H1 di upstream (megakernel), settimane di lavoro e stessa GPU
+dell'autore, quindi nessun vantaggio nostro.
+
+**I round larghi costano il doppio di quanto il motore assume.** Round agentico per token verificati: 1 → 9,6 ms,
+2 → 11,0, 3 → 12,3, 4 → 16,0, 5 → 18,7, 7 → 23,4. La colonna in più costa 0,14-0,15 di un round semplice fino a 3
+colonne (come la tabella dei costi di `--draft-tokens auto`), poi 0,29-0,38. I round da 4 colonne in su sono il 32 %
+dei round e il 45 % del tempo. I token accettati per larghezza non sono registrati: l'effetto netto va misurato.
+
+**Chiuso dai dati:** placement CPU, warming, finestra di copia, host, finestra PCIe (il link rende 58 GB/s in DMA e
+54 in zero-copy già a 16 blocchi), VRAM (piena), RAM (è il collo condiviso: 70 GB/s letti dalla CPU, PCIe a −35 %
+quando la CPU legge; già a EXPO).
+
+**Aperto, in ordine di valore misurabile, tutte opzioni esistenti e a bit identici:**
+1. larghezza di verifica: `--draft-tokens 3` oppure `--spec-min-p 0.3` al posto di 0.15;
+2. ripartizione dei miss: `INFERNIX_TMP_LINK_SHARE=0.2` (meno copie via PCIe, più CPU); stima +5 % agentica, +10 %
+   corta, se la RAM regge;
+3. una corsia sola (`max-concurrency = 1`): il KV della seconda corsia toglie ~380 frame alla cache a 118K.
+
+Stima complessiva se tutte pagano al massimo: +15-20 %; minimo zero. Oltre: solo kernel GPU, cioè upstream.
+
+## Prompt per l'agente locale: campagna larghezza di verifica + ripartizione dei miss
+
+Da incollare in una sessione nuova dell'agente sulla macchina. In inglese come gli altri.
 
 ---
 
-Sei sulla macchina che fa girare Infernix in Docker (`/l33tcore/l33t-Engines/Infernix`, avvio con
-`./infernix.sh swift sweat`). Hardware: Ryzen 9 9950X3D, RTX 5090 32 GB PCIe 5.0 x16, 62 GB RAM, CachyOS. Modello:
-Swift 1.5 Qwen3.8-Flash-Next NVFP4 Dense8, drafter DFlash2, KV nvfp4, 2 corsie, contesto 262K. Il motore è il
-branch `x3d` del fork `notproductdotcom/Infernix`; leggi `FORK.md` nel clone `/home/jo/Projects/Infernix-x3d`
-prima di tutto. Note di tuning della macchina: `NOTES.md` e `MEASUREMENTS.md` nella cartella del motore.
+Read `/l33tcore/l33t-Engines/Infernix/tuning/x3d/BRIEF.md`, `STATE.md` and `README.md` first, and follow BRIEF's
+rules, including "Publish results to the fork". Do not restart the engine yourself. The user's shell is fish (no
+`<<EOF` heredocs). The reasoning behind this campaign is `FORK.md`, section "Valutazione sui dati raccolti".
 
-Compito: misurare se le tre novità del fork aumentano i token/s in decode, e lasciare la configurazione migliore.
-Non modificare il codice del motore. Non usare opzioni che cambiano l'output (`--expert-tail-skip`,
-`--a8-activations`, `--a16-activations`, KV sotto nvfp4). `vision` resta acceso. Non toccare `mem_limit`,
-`--ram-free-mib`, `--host-context-mib`.
+## Arms
 
-**Passo 0, build.** `./infernix.sh status` deve mostrare una build di `x3d` con l'ultimo commit di `origin/x3d`
-(`git -C /home/jo/Projects/Infernix-x3d log --oneline -1 origin/x3d` dopo un `git fetch`); se no, segui "Build sulla
-macchina" in `FORK.md`. Verifica all'avvio che il log non abbia errori e che, senza switch, non compaiano i righi
-`CPU warming` né `CPU expert team placement`.
+All are existing options and change no output bits. Two are command-line flags, not environment switches:
+`prod.args` carries `--spec-min-p 0.15`, which an arm must replace, not duplicate.
 
-**Passo 1, traccia e recall (decide il passo 3).** Avvia con `--route-trace /state/routes-<data>.bin` aggiunto a
-`I_ARGS` e lavora normalmente per 1-2 ore con il tuo workload agentico reale. Poi, nel clone, con Python 3.11 e
-numpy (un Python 3.11 o più recente):
+| arm | change against production |
+|---|---|
+| `baseline` | none |
+| `draft3` | `--draft-tokens 3` in place of `--draft-tokens auto` (the toml has `draft-tokens = "auto"`; the command line wins over the toml, so pass the flag in I_ARGS) |
+| `minp30` | `--spec-min-p 0.3` in place of `--spec-min-p 0.15` |
+| `share20` | `INFERNIX_TMP_LINK_SHARE=0.2` |
 
-```bash
-python3 -m tools.expert_cache_replay.warm_recall /work/l33thub/Models/Cache/routes-<data>.bin --per-layer 2,4,8 --ahead 3
-```
+6 cycles, temperature 0, `--warmup-tokens 1024`, the same 4 prompt classes and CSV columns as the earlier campaigns.
 
-Riporta recall, precision e MiB della finestra per ogni `per_layer`. Regola: il warming vale l'A/B solo se un
-`per_layer` ha recall almeno 30 % con una finestra sotto ~80 MiB. Se nessuno ci arriva, salta il passo 3 e scrivilo.
-Togli `--route-trace` alla fine (scrive su disco a ogni round).
+## Tasks
 
-**Passo 2, placement.** A/B del team CPU, uno switch per arm in `compose.yaml`: nessuno (baseline), `ccd,8`,
-`ccd,12`, `vcache,8`, `default,10` (solo il numero di worker, non pinnati). Per ogni arm un riavvio.
+1. Extend `ab-driver.py` and `start-engine.sh` so an arm can set command-line arguments as well as environment
+   variables, with a syntax like `name::ENV=value` (as now) and `name::args=<replacement flags>`. An arg arm must
+   replace a flag already in `prod.args` rather than append a second copy; check how `infernix-serve` treats a
+   repeated flag before deciding. Dry-run every arm's final command line and show them to the user.
+2. Startup proof: `draft3` and `minp30` show in the engine's `config ...` startup line (the resolved options);
+   `share20` in the `kept N/256 (INFERNIX_TMP_LINK_SHARE...)` line (`cpu_rates.cpp`). Extend `check_startup`
+   accordingly; the baseline must show `--spec-min-p 0.15`, `auto`, and the divisor rule.
+3. Note for the analysis: `--draft-tokens 3` and a higher `--spec-min-p` change which rounds verify how many
+   drafts, so acceptance and tokens per round move by design; the primary metric stays decode tok/s. Record
+   tokens per round and rounds per second from the request log for every arm.
+4. `window.sh --smoke --new-backup` first, user present; then the full run in resume mode from that backup. Never
+   reuse an older backup folder.
+5. As your last message give: the smoke command; its `tail`; the pass criteria; the full-run command with its
+   duration estimate. Update `STATE.md` with the analysis instructions below. Launch the smoke run and end your turn.
 
-**Passo 3, warming.** Sul miglior placement del passo 2 (preferisci `vcache,8` se è entro il rumore dal migliore),
-A/B di `INFERNIX_TMP_CPU_WARM` con il `per_layer` scelto al passo 1 e `ahead` 2, 3, 4.
+## Analysis (a later, fresh session)
 
-**Metodo, vincolante.** Stessi prompt per ogni arm: codice, prosa italiana, tool-call agentico ripreso dalla prefix
-cache a 100-150K di contesto, prompt corto 2-8K; almeno 512 token generati; temperatura 0 e una ripetizione a 0,8.
-Alternanza ABAB, almeno 5 coppie per arm: la deriva tra sessioni qui è ±5-11 %, sotto il 10 % con meno coppie non
-è un risultato. Metrica primaria: `decode tok/s` del rigo `req#N done`. Secondarie: acceptance DFlash2, `expert
-cache % hit`, TTFT, e dai `/metrics` i delta per token di `infernix_expert_cache_cpu_served_total` e `_hits_total`.
-Con il fork il rigo `throughput` mostra un `host %` vero: riportalo. Scarta il primo arm di ogni sessione a cache
-fredda. Confronta le coppie con `tools/infernix_ab_compare.py` del bundle di revisione.
-
-**Report.** Scrivi `docs/misure/<data>.md` nel clone: per ogni arm comando, righi di avvio rilevanti, tabella delle
-coppie, media e deviazione, verdetto. Includi i risultati sfavorevoli. Chiudi con la configurazione raccomandata
-per `compose.yaml` e lasciala attiva solo se batte la baseline oltre il rumore; aggiorna `NOTES.md` con il perché.
+6. Paired decode tok/s per class and cycle against the baseline: mean, sd, t, signs, worst pair. Secondary: tokens
+   per round, rounds per second, acceptance, CPU-served and PCIe-served jobs per round, decode ms per round,
+   prefill and TTFT on the agentic class, `host`.
+7. Publish to `measurements/<date>-width-and-share/`. Recommend a value for `config/swift.toml`, the profile or
+   `compose.yaml` only if it wins beyond the noise, and ask the user before setting it.
 
 ---
 
 ## Prossimi lavori possibili (non fatti)
 
-- **Predittore del layer successivo lato GPU.** Se la recall del predittore di sequenza è bassa, l'alternativa del
-  design è applicare il router del layer l+1 all'ingresso del layer l sulla GPU e pubblicarne la top-16. Richiede
-  modifiche ai kernel del router: da fare solo dopo i numeri del passo 1.
-- **Copie di crescita del KV pigre.** Con il layout `exclusive` e 2 corsie la RAM tiene ~1.400 copie doppie di
-  esperti in VRAM, nel caso il KV cresca. Leggerle dal disco solo quando il KV cresce davvero libererebbe ~1.400
-  esperti distinti in RAM.
+- **Una corsia sola**: A/B di `max-concurrency = 1` nel toml, se la seconda corsia si usa di rado.
+- **Nsight Compute sui 6 kernel più pesanti**: banda raggiunta contro la HBM, per confermare che i kernel grandi sono
+  al limite e i piccoli dominati dal costo fisso; esito da segnalare a upstream (è il suo M6).
+- **Predittore del layer successivo lato GPU** per il warming: ha senso solo se cambia la premessa, perché il tetto
+  di tutto il percorso miss è il 18-25 % del round.
+- **Copie di crescita del KV pigre**: ~1.400 esperti distinti in più in RAM; vale per il prefill più che per il decode.
