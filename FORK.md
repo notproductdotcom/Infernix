@@ -57,7 +57,8 @@ che la GPU non lascia alla CPU li copia in VRAM un kernel di staging che legge l
 ciascuno con 16 KiB in volo: la banda è la finestra (`n` x 16 KiB) divisa per la latenza delle letture. Upstream ha
 fissato 16 blocchi su una 5090 a PCIe 5.0 x8, dove bastavano a saturare il link (32 misuravano -1,7 %). L'anatomia del
 round del 2026-11-30 (branch `measurements`) ha misurato su questa macchina, a x16, lo staging come la parte più grande
-del round (3,3-5,9 ms, circa 19 GB/s effettivi): lo switch serve a provare finestre più larghe. Stessi bit.
+del round (3,3-5,9 ms): lo switch serve a provare finestre più larghe. Stessi bit. Misurato il 2026-12-01: nessun
+guadagno, perché 16 blocchi saturano già il link (vedi gli esiti sotto); resta solo per riprodurre la misura.
 
 ## Esiti misurati
 
@@ -66,6 +67,8 @@ del round (3,3-5,9 ms, circa 19 GB/s effettivi): lo switch serve a provare fines
 | 2026-11-30 | placement `ccd,8` e `vcache,8` | decode invariato entro il rumore; `ccd,8` -3,7 % sul contesto lungo. Spenti. |
 | 2026-11-30 | warming dei miss previsti | recall del predittore 12-19 %, sotto la soglia del 30 %: A/B non fatto. Spento. |
 | 2026-11-30 | anatomia del round | GPU occupata 98 %, attesa della CPU 5-8 %, host tra i round circa 0; la voce più grande è lo staging via PCIe |
+| 2026-12-01 | `INFERNIX_TMP_STAGE_CTAS` 32, 48, 64 | decode invariato entro il rumore (+0,3 / +0,4 / +1,0 %), round non più corti. Spento. |
+| 2026-12-01 | sonda GPU, sezione `zerocopy` | DMA 57,9 GB/s; letture zero-copy degli SM 53,8 GB/s già a 16 blocchi, ferme da 32 in su; con 8 thread CPU che leggono la RAM entrambe scendono a 37-38 GB/s. Il link e la copia non sono il limite: lo è la RAM condivisa con la CPU. |
 
 I rapporti completi sono sul branch `measurements`, cartella `measurements/`.
 
