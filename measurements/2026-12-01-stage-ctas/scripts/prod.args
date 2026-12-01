@@ -1,0 +1,1 @@
+--vram-headroom-mib 512 --ram-free-mib 2048 --host-context-mib 3584 --spec-min-p 0.15 --ram-resize auto --expert-csf --media-cache-mib 1024 --media-live-mib 1024 --ssd-context-gib 24 --ssd-context-dir /state

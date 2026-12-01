@@ -1,0 +1,60 @@
+# Startup lines of the stage-CTA campaign, 2026-12-01 (UTC).
+#
+# One pair per arm start: the arm the driver asked for, then the line the engine printed at
+# startup. 24 starts: 6 per arm. A switched arm must print
+# `temporary switches | INFERNIX_TMP_STAGE_CTAS=<n>` (product/logging/startup_log.cpp lists only
+# the switches that are set); the baseline must print no such line at all. ab-driver.py's
+# check_startup enforces that before an arm's first request and stops the campaign on a mismatch.
+#
+# Source: window-2026-12-01.log (grep 'startup:'), run 2026-12-01T00:05:45Z -> 00:32:21Z.
+
+cycle 1 stage64 {'INFERNIX_TMP_STAGE_CTAS': '64'}
+    2026-12-01 00:06:06.417  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=64
+cycle 1 baseline switches off
+    no switch line (all switches off)
+cycle 1 stage48 {'INFERNIX_TMP_STAGE_CTAS': '48'}
+    2026-12-01 00:08:44.500  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=48
+cycle 1 stage32 {'INFERNIX_TMP_STAGE_CTAS': '32'}
+    2026-12-01 00:09:51.036  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=32
+cycle 2 baseline switches off
+    no switch line (all switches off)
+cycle 2 stage64 {'INFERNIX_TMP_STAGE_CTAS': '64'}
+    2026-12-01 00:12:04.434  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=64
+cycle 2 stage32 {'INFERNIX_TMP_STAGE_CTAS': '32'}
+    2026-12-01 00:13:12.176  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=32
+cycle 2 stage48 {'INFERNIX_TMP_STAGE_CTAS': '48'}
+    2026-12-01 00:14:22.871  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=48
+cycle 3 stage32 {'INFERNIX_TMP_STAGE_CTAS': '32'}
+    2026-12-01 00:15:33.174  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=32
+cycle 3 stage64 {'INFERNIX_TMP_STAGE_CTAS': '64'}
+    2026-12-01 00:16:44.237  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=64
+cycle 3 stage48 {'INFERNIX_TMP_STAGE_CTAS': '48'}
+    2026-12-01 00:17:53.109  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=48
+cycle 3 baseline switches off
+    no switch line (all switches off)
+cycle 4 stage32 {'INFERNIX_TMP_STAGE_CTAS': '32'}
+    2026-12-01 00:20:13.413  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=32
+cycle 4 stage64 {'INFERNIX_TMP_STAGE_CTAS': '64'}
+    2026-12-01 00:21:23.438  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=64
+cycle 4 baseline switches off
+    no switch line (all switches off)
+cycle 4 stage48 {'INFERNIX_TMP_STAGE_CTAS': '48'}
+    2026-12-01 00:23:45.025  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=48
+cycle 5 stage32 {'INFERNIX_TMP_STAGE_CTAS': '32'}
+    2026-12-01 00:24:49.917  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=32
+cycle 5 stage64 {'INFERNIX_TMP_STAGE_CTAS': '64'}
+    2026-12-01 00:25:54.190  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=64
+cycle 5 stage48 {'INFERNIX_TMP_STAGE_CTAS': '48'}
+    2026-12-01 00:26:56.830  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=48
+cycle 5 baseline switches off
+    no switch line (all switches off)
+cycle 6 baseline switches off
+    no switch line (all switches off)
+cycle 6 stage32 {'INFERNIX_TMP_STAGE_CTAS': '32'}
+    2026-12-01 00:30:10.946  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=32
+cycle 6 stage64 {'INFERNIX_TMP_STAGE_CTAS': '64'}
+    2026-12-01 00:31:15.831  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=64
+cycle 6 stage48 {'INFERNIX_TMP_STAGE_CTAS': '48'}
+    2026-12-01 00:32:20.722  INFO  temporary switches | INFERNIX_TMP_STAGE_CTAS=48
+
+# totals: 24 starts
