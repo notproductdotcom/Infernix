@@ -9,6 +9,8 @@
 //   pdl            per-kernel cost of a 507-kernel chain in a CUDA Graph, plain versus PDL-chained
 //   mailbox        GPU -> host -> GPU round trip through mapped memory (CPU-served expert handshake)
 //   submit         host enqueue of k expert-record copies -> device-written completion flag visible
+//   zerocopy       SM reads of mapped pinned host memory into VRAM, the stage kernel's pattern (CTAs x interleaved
+//                  chunks), against copy-engine DMA, alone and beside CPU threads reading DRAM; and k records a launch
 //
 // Build (from the repository root; links only the CUDA runtime):
 //   nvcc -O3 -std=c++17 -arch=sm_120a tools/flash_next_probe/gpu_probe.cu -o build/flash_next_gpu_probe
@@ -442,12 +444,166 @@ void submission() {
     CUDA_CHECK(cudaFreeHost(h));
 }
 
+
+// ------------------------------------------------------------------------------------ zero-copy staging
+
+// The stage kernel's pattern (ops/offloaded_sparse_moe/cuda/moe_layer.cu stage_kernel): chunk c of `chunks` chunks of
+// `chunk_vec` 16-byte vectors is copied by CTA c % gridDim.x, each thread one vector in turn, from mapped pinned host
+// memory into VRAM. Sizes are powers of two, so the offsets wrap with masks.
+__global__ void zc_copy_kernel(const int4* __restrict__ src, int4* __restrict__ dst, std::size_t chunks, int chunk_vec,
+                               std::size_t src_mask, std::size_t dst_mask, std::size_t offset) {
+    for (std::size_t c = blockIdx.x; c < chunks; c += gridDim.x) {
+        const std::size_t base = c * static_cast<std::size_t>(chunk_vec);
+        for (int v = threadIdx.x; v < chunk_vec; v += blockDim.x) {
+            dst[(base + v) & dst_mask] = src[(offset + base + v) & src_mask];
+        }
+    }
+}
+
+// Starts `threads` CPU threads reading `arena` until stop is set; returns the GB/s they read.
+struct CpuReaders {
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> pool;
+    std::vector<std::uint64_t> words;
+    Clock::time_point t0;
+    int threads;
+    CpuReaders(const std::uint64_t* arena, std::size_t bytes, int threads_) : words(static_cast<std::size_t>(threads_) * 8),
+                                                                              threads(threads_) {
+        const std::size_t n = bytes / 8;
+        t0                  = Clock::now();
+        for (int t = 0; t < threads; ++t) {
+            pool.emplace_back([this, arena, n, t] {
+                const std::size_t b = n * t / threads, e = n * (t + 1) / threads;
+                std::uint64_t acc = 0, count = 0;
+                while (!stop.load(std::memory_order_relaxed)) {
+                    for (std::size_t i = b; i < e; i += 8) { acc += arena[i]; } // one word a cache line
+                    count += (e - b) / 8;
+                }
+                words[static_cast<std::size_t>(t) * 8] = count * 64 + (acc == 42);
+            });
+        }
+    }
+    double finish() {
+        stop.store(true);
+        for (auto& th : pool) { th.join(); }
+        std::uint64_t total = 0;
+        for (int t = 0; t < threads; ++t) { total += words[static_cast<std::size_t>(t) * 8]; }
+        return static_cast<double>(total) / seconds_since(t0) / 1e9;
+    }
+};
+
+void zerocopy() {
+    std::printf("\n== zerocopy: SM reads of mapped pinned host memory into VRAM (the stage kernel's pattern)\n");
+    constexpr std::size_t kSrcBytes = std::size_t{1} << 30;   // larger than L2, read at rotating offsets
+    constexpr std::size_t kDstBytes = std::size_t{128} << 20;
+    constexpr std::size_t kRunBytes = std::size_t{256} << 20; // bytes per timed launch
+    void* h = nullptr;
+    CUDA_CHECK(cudaHostAlloc(&h, kSrcBytes, cudaHostAllocMapped | cudaHostAllocPortable));
+    std::memset(h, 1, kSrcBytes);
+    void* hd = nullptr;
+    CUDA_CHECK(cudaHostGetDevicePointer(&hd, h, 0));
+    void* d = nullptr;
+    CUDA_CHECK(cudaMalloc(&d, kDstBytes));
+    cudaStream_t s;
+    CUDA_CHECK(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking));
+    cudaEvent_t a, b;
+    CUDA_CHECK(cudaEventCreate(&a));
+    CUDA_CHECK(cudaEventCreate(&b));
+    const auto* src             = static_cast<const int4*>(hd);
+    auto* dst                   = static_cast<int4*>(d);
+    const std::size_t src_mask  = kSrcBytes / 16 - 1, dst_mask = kDstBytes / 16 - 1;
+    std::size_t rotate          = 0;
+    // GB/s of `launches` launches of `bytes` each with `ctas` CTAs and `chunk` byte chunks (median of 3 timed passes).
+    const auto zc = [&](int ctas, int chunk, std::size_t bytes, int launches) {
+        const int chunk_vec       = chunk / 16;
+        const std::size_t chunks  = bytes / static_cast<std::size_t>(chunk);
+        zc_copy_kernel<<<ctas, 256, 0, s>>>(src, dst, chunks, chunk_vec, src_mask, dst_mask, rotate);
+        CUDA_CHECK(cudaStreamSynchronize(s));
+        std::vector<double> rates;
+        for (int r = 0; r < 3; ++r) {
+            CUDA_CHECK(cudaEventRecord(a, s));
+            for (int l = 0; l < launches; ++l) {
+                rotate = (rotate + bytes / 16 + 4096) & src_mask; // fresh host lines every launch
+                zc_copy_kernel<<<ctas, 256, 0, s>>>(src, dst, chunks, chunk_vec, src_mask, dst_mask, rotate);
+            }
+            CUDA_CHECK(cudaEventRecord(b, s));
+            CUDA_CHECK(cudaEventSynchronize(b));
+            float ms = 0;
+            CUDA_CHECK(cudaEventElapsedTime(&ms, a, b));
+            rates.push_back(static_cast<double>(bytes) * launches / (ms * 1e-3) / 1e9);
+        }
+        CUDA_CHECK(cudaGetLastError());
+        return median(rates);
+    };
+    const auto dma = [&] {
+        std::vector<double> rates;
+        for (int r = 0; r < 3; ++r) { rates.push_back(timed_stream(s, d, h, kDstBytes, 2, cudaMemcpyHostToDevice)); }
+        return median(rates);
+    };
+
+    std::printf("streaming, %zu MiB a launch (GB/s):\n%-8s", kRunBytes >> 20, "CTAs");
+    const int chunks_kib[] = {4, 16, 64};
+    for (const int c : chunks_kib) { std::printf(" %9d KiB", c); }
+    std::printf("\n");
+    const int cta_counts[] = {8, 16, 32, 48, 64, 128, 170};
+    for (const int ctas : cta_counts) {
+        std::printf("%-8d", ctas);
+        for (const int c : chunks_kib) { std::printf(" %13.1f", zc(ctas, c << 10, kRunBytes, 2)); }
+        std::printf("\n");
+    }
+    const double dma_alone = dma();
+    std::printf("copy-engine DMA H2D (pinned, %zu MiB copies): %.1f GB/s\n", kDstBytes >> 20, dma_alone);
+
+    // Decode's shape: a launch copies a few 2.76 MB records (16 KiB chunks), one launch after another.
+    std::printf("\nrecords a launch (16 KiB chunks), 200 launches back to back: GB/s and us a launch\n");
+    for (const int k : {1, 2, 4, 8}) {
+        const std::size_t bytes = (kRecordBytes * static_cast<std::size_t>(k) + 16383) / 16384 * 16384;
+        for (const int ctas : {16, 32, 64}) {
+            const double rate = zc(ctas, 16 << 10, bytes, 200);
+            std::printf("  %d record%s, %3d CTAs: %6.1f GB/s, %7.1f us a launch\n", k, k > 1 ? "s" : " ", ctas, rate,
+                        static_cast<double>(bytes) / (rate * 1e9) * 1e6);
+        }
+    }
+
+    // DRAM contention: the CPU expert team reads RAM beside the staging (8 workers on this machine).
+    const std::size_t arena_bytes = std::size_t{4} << 30;
+    auto* arena = static_cast<std::uint64_t*>(mmap(nullptr, arena_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    madvise(arena, arena_bytes, MADV_HUGEPAGE);
+    std::memset(arena, 1, arena_bytes);
+    std::printf("\nbeside CPU threads reading DRAM (16 KiB chunks, %zu MiB a launch):\n", kRunBytes >> 20);
+    for (const int threads : {0, 4, 8, 16}) {
+        double cpu = 0;
+        double zc16 = 0, zc64 = 0, dma_rate = 0;
+        if (threads == 0) {
+            zc16     = zc(16, 16 << 10, kRunBytes, 4);
+            zc64     = zc(64, 16 << 10, kRunBytes, 4);
+            dma_rate = dma();
+        } else {
+            CpuReaders readers(arena, arena_bytes, threads);
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            zc16     = zc(16, 16 << 10, kRunBytes, 4);
+            zc64     = zc(64, 16 << 10, kRunBytes, 4);
+            dma_rate = dma();
+            cpu      = readers.finish();
+        }
+        std::printf("  %2d CPU threads (%5.1f GB/s): SM reads 16 CTAs %5.1f GB/s, 64 CTAs %5.1f GB/s; DMA %5.1f GB/s\n",
+                    threads, cpu, zc16, zc64, dma_rate);
+    }
+    munmap(arena, arena_bytes);
+    CUDA_CHECK(cudaEventDestroy(a));
+    CUDA_CHECK(cudaEventDestroy(b));
+    CUDA_CHECK(cudaStreamDestroy(s));
+    CUDA_CHECK(cudaFree(d));
+    CUDA_CHECK(cudaFreeHost(h));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     const std::vector<std::pair<const char*, void (*)()>> sections{
         {"inventory", inventory}, {"copy", copy_sizes},   {"duplex", duplex}, {"register", registration},
         {"contention", contention}, {"pdl", pdl_chain}, {"mailbox", mailbox}, {"submit", submission},
+        {"zerocopy", zerocopy},
     };
     std::vector<std::string> wanted(argv + 1, argv + argc);
     for (const auto& w : wanted) {
